@@ -94,7 +94,7 @@ describe('F virtual positioning grid',()=>{
     expect(resolveMangaGridRegion(p,'G4+G5')).toBeUndefined();
     expect(compile([{panel:1,slot:'G5',label:'character',caption:'Existing region.'}],p).items[0].bbox).toEqual([0,0,50,50]);
   });
-  it('advertises helpers dynamically in both modes and draws them without persisting them',()=>{
+  it('advertises helpers dynamically in both modes without drawing or persisting them',()=>{
     const settings=setup(), layouts={portrait:resolveLayouts(settings,'portrait').filter(x=>x.id==='grid_test'),landscape:[]};
     const before=JSON.stringify(layouts);
     for (const visual of [false,true]) {
@@ -104,8 +104,8 @@ describe('F virtual positioning grid',()=>{
       expect(catalog).toContain('槽位 F S G1 G2 G3 G4 G5 G6 G7 G8 G9');
     }
     const [atlas]=buildLayoutAtlases(layouts);
-    expect(atlas.svg).toMatch(/>G[1-9]</);
-    expect(atlas.svg.match(/data-state="available"/g)).toHaveLength(9);
+    expect(atlas.svg).not.toMatch(/>G[1-9]</);
+    expect(atlas.svg).toContain('逐格文字清单');
     expect(JSON.stringify(layouts)).toBe(before);
     expect(Object.keys(layouts.portrait[0].panels[0].slots)).toEqual(['F','S']);
   });

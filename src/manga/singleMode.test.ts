@@ -100,12 +100,12 @@ describe('single-image mode', () => {
     expect(buildMangaSpec(settings.manga,false)).toContain('simultaneous inset');
   });
 
-  it('shows only existing legend roles, distinguishing C from an absent E', () => {
+  it('shows the full frame and only available subject roles in the single-page legend', () => {
     const [atlas] = buildLayoutAtlases({ portrait: planningLayouts(manga(),'portrait'), landscape: [] });
-    expect(atlas.svg).toContain('F = full frame');
-    expect(atlas.svg).toContain('Inner content C');
-    expect(atlas.svg).not.toContain('Background C / E');
-    expect(atlas.svg).not.toContain('Edge overlap E');
+    expect(atlas.svg).toContain('F  外框');
+    expect(atlas.svg).toContain('S  主体');
+    expect(atlas.svg).not.toContain('侧主体');
+    expect(atlas.svg).not.toContain('O  物件');
   });
 
   it('splits a rectangular C or corner text region, but rejects actual nonrectangular reuse', () => {

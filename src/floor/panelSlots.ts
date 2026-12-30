@@ -26,8 +26,9 @@ export function panelSeq(index: number): number {
   return -1 - index;
 }
 
-export function readPanelSlots(message: Pick<STMessage, 'extra'> | undefined): PanelSlot[] {
-  const slots = message?.extra?.[PANEL_SLOTS_KEY];
+export function readPanelSlots(message: Pick<STMessage, 'extra' | 'swipe_id' | 'swipe_info'> | undefined): PanelSlot[] {
+  const slots = message?.extra?.[PANEL_SLOTS_KEY]
+    ?? message?.swipe_info?.[message.swipe_id ?? 0]?.extra?.[PANEL_SLOTS_KEY];
   if (!Array.isArray(slots)) return [];
   return slots.filter((slot): slot is PanelSlot =>
     !!slot && typeof slot.tag === 'string' && Number.isSafeInteger(slot.sourceLine) && typeof slot.excerpt === 'string');

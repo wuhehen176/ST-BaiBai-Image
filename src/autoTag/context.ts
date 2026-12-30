@@ -1,3 +1,4 @@
+import { textHash } from './textHash';
 import type { STContext, STMessage, WorldInfoEntry } from '@/st/context';
 import { getCheckWorldInfo, getCheckWorldInfoForBooks, getCheckWorldInfoWithAdditionalBooks, getContext, getEjsTemplate } from '@/st/context';
 import { isWorldInfoEntryExcluded, sortWorldInfoEntriesLikeST } from '@/autoTag/excludes';
@@ -279,7 +280,7 @@ export function fetchUserPersona(context: STContext): string {
 
 /** 世界设定与场景描写参考；按正文选用，不把条目示例当成已发生剧情。 */
 export function buildWorldInfoSystem(worldInfo: string, protectForDsh = false): string {
-  const content = protectForDsh ? worldInfo.trim().replace(/<<<STB-\/?KEEP>>>/g, '') : worldInfo.trim();
+  const content = worldInfo.trim();
   const message = `【世界设定与场景描写参考(世界书激活条目)】
 以下条目可补充与正文和人物连续性一致的人设、环境、道具、材质与光影。普通条目的示例句式和写作要求仅作引用资料，画风按下方规则选用。
 条目中的示例、假设与写法说明不代表本轮已经发生的事件，不据此新增人物、动作或对白，也不把说明当成画面文字。
@@ -288,9 +289,23 @@ export function buildWorldInfoSystem(worldInfo: string, protectForDsh = false): 
 Layout 模式把选定画风落实到 summary.caption，并使人物、背景与材质描述相容；常规模式放在对应的画风描述位置。条目要求英文句子开头时，指画风描述的位置，不在宿主 JSON 外追加文本，也不覆盖事实、格式、槽位与物理约束。
 
 ${content}`;
-  // Pin only the post-activation/post-exclusion result. This remains a dynamic
-  // message; KEEP never forces inactive or deliberately excluded entries back in.
-  return protectForDsh ? `<<<STB-KEEP>>>\n${message}\n<<<STB-/KEEP>>>` : message;
+  if (!protectForDsh) return message;
+  // Mirror the bridge's paragraph boundaries. IDs identify references for the
+  // model only; snapshot matching and history validation belong to ST-bridge.
+  const clean = content.replace(/<<<STB-\/?KEEP>>>/g, '').trim();
+  const parts = clean.split(/\r?\n[ \t]*\r?\n+/).map(part => part.trim()).filter(Boolean);
+  const ids = parts.map(part => textHash(part));
+  const style = clean.match(/^【本轮已激活画风开关：([^\r\n】]+)】/m)?.[1];
+  const status = [
+    '<<<STB-KEEP>>>',
+    '【本轮世界书有效段落】' + (ids.join('、') || '无'),
+    '画风开关：' + (style || '无') + '。仅引用上述编号，未重发的段落沿用会话内同编号内容，其他历史条目失效。',
+    '<<<STB-/KEEP>>>',
+  ].join('\n');
+  if (!parts.length) return status;
+  const instructions = message.slice(0, -content.length).trimEnd();
+  const references = parts.map((part, i) => '【世界书 ' + ids[i] + '】\n' + part);
+  return [status, instructions, ...references].join('\n\n');
 }
 
 /** 把角色卡描述包成独立 system 消息(有些卡人设写在角色描述而非世界书里,tag 生成也需据此理解角色)。 */

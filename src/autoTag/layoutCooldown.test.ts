@@ -1,3 +1,4 @@
+import { expandCatalog } from '@/manga/slotDictionary.fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { mangaDefaults, normalizeManga, type MangaSettings } from '@/manga/layouts';
 import { parseImagePlan, type ImagePlan } from './protocol';
@@ -149,7 +150,8 @@ describe('layout cooldown', () => {
     expect(content).toMatch(/^【本轮版式选择范围】\n<<<STB-KEEP>>>\n/);
     expect(content).toMatch(/\n<<<STB-\/KEEP>>>$/);
     const range = content.split('<<<STB-KEEP>>>')[1].split('<<<STB-/KEEP>>>')[0];
-    expect(range).toContain('槽位 F');
+    expect(range).toContain('；槽位 @S1');
+    expect(expandCatalog(range)).toContain('槽位 F');
     expect(range).toContain('【可选网格区域】');
     expect(range).toContain('G1+G2+G4+G5');
     expect(range).toContain('FIRST_PARAGRAPH\n\nLAST_PARAGRAPH');
@@ -167,7 +169,10 @@ describe('layout cooldown', () => {
     expect(messages[0].content).toMatch(/<<<STB-KEEP>>>[\s\S]*ID：a、b、c、d、e[\s\S]*<<<STB-\/KEEP>>>/);
     const atlas = messages.find(message => message.atlasCatalog);
     expect(atlas?.content).toMatch(/^【会话完整版式图册】/);
-    expect(atlas?.atlasCatalog).toMatch(/<<<STB-KEEP>>>[\s\S]*槽位 F[\s\S]*<<<STB-\/KEEP>>>$/);
+    const protectedText = atlas!.atlasCatalog!.split('<<<STB-KEEP>>>')[1].split('<<<STB-/KEEP>>>')[0];
+    expect(protectedText).toContain('；槽位 @S1');
+    expect(expandCatalog(protectedText)).toContain('；槽位 F');
+    expect(atlas!.content).toContain(atlas!.atlasCatalog!);
     expect(atlas?.atlasCatalog).toMatch(/<<<STB-KEEP>>>[\s\S]*【可选网格区域】[\s\S]*G1 G2 G3[\s\S]*<<<STB-\/KEEP>>>$/);
   });
 

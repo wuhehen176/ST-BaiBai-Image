@@ -13,9 +13,13 @@
 | 发送内容清洗与位置映射 | `src/autoTag/clean.ts`、`src/st/imageTagRegex.ts` |
 | 输出协议、提示词装配 | `src/autoTag/protocol.ts`、`src/autoTag/prompt.ts` |
 | HTTP/SSE、错误、usage | `src/api/client.ts`、`src/api/errors.ts` |
-| DSH 分组、绑定、图册复用 | `src/api/dsh.ts`、`src/api/dshImages.ts` |
+| DSH 分组、绑定、图册复用 | `src/api/dsh.ts`（请求及重试）、`src/api/dshBindings.ts`（路由、缓存及排队）、`src/api/dshAtlas.ts`（图册复用与按需渲染）、`src/api/dshImages.ts`（能力与图片校验） |
 | 版式 JSON 互通 | `src/manga/portable.ts`、`src/manga/library.ts` |
-| 版式编译与校验 | `src/manga/layouts.ts`、`src/manga/mossSchema.ts` |
+| 版式公共入口 | `src/manga/layouts.ts` 保留原导出，类型见 `layoutTypes.ts` |
+| 版式读入与查询 | `src/manga/normalize.ts`、`canvas.ts`、`resolve.ts` |
+| 版式编译与校验 | `src/manga/compiler.ts`、`frameGuides.ts`、`mossSchema.ts` |
+| 轮廓与九宫格 | `src/manga/geometry.ts`、`grid.ts` |
+| 版式目录与提示规范 | `src/manga/catalog.ts`、`slotDictionary.ts`、`spec.ts` |
 | 图形编辑、图册 | `src/manga/editor.ts`、`src/manga/atlas.ts` |
 | 并发、出图、下载 | `src/generate.ts`、`src/floor/genQueue.ts`、`src/backends/comfyui.ts` |
 | NAI 请求与限流 | `src/backends/nai.ts`、`src/backends/naiRateLimit.ts` |

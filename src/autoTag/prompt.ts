@@ -1,3 +1,4 @@
+import { bindLayoutInputs } from '@/api/layoutInputs';
 import type { ChatMsg } from '@/api/client';
 import { templateSupportsNegative } from '@/backends/comfyTemplates';
 import { getWorkflowPlaceholders } from '@/backends/comfyui';
@@ -416,8 +417,6 @@ export async function buildAutoTagMessages(
     .join('\n\n');
   const memoryText = memory ? memory.text : '角色参考：柏宝书本次未提供。';
 
-  // 世界书/角色卡/人设:与柏宝书摘要副 API 同口径(有则带,取不到降级为空,不影响主流程)。
-  // 世界书扫描文本 = 目标楼 + 携带的上下文楼(关键词激活与主对话一致)。
   const scanFloors = recentFloors(context, targetFloor, options.contextMessages);
   const [worldInfo, charCard, persona] = await Promise.all([
     fetchWorldInfo(context.chat, scanFloors, context.name1, context.name2),
@@ -427,15 +426,16 @@ export async function buildAutoTagMessages(
 
   const messages = buildAutoTagFixedMessages(options, profile, library);
   const selection = layoutSelection ?? autoTagLayoutSelection(context, profile);
-  if (selection) await prepareLayoutSelectionMessage(messages, selection);
+  if (selection) await prepareLayoutSelectionMessage(messages, selection, options.dshSession);
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });
   if (persona) messages.push({ role: 'system', content: buildPersonaSystem(persona) });
-  if (worldInfo) messages.push({ role: 'system', content: buildWorldInfoSystem(worldInfo, options.dshSession === true) });
+  if (worldInfo || options.dshSession) messages.push({ role: 'system', content: buildWorldInfoSystem(worldInfo, options.dshSession === true) });
   const libraryBlock = library?.trim() || `【角色固定外貌库】[system-maintained; currently empty]\n（当前为空，没有任何角色已建档。世界书、角色卡、柏宝书和正文只提供建档依据；未列在本区块中的正式角色必须通过 field:"new" 建档。）`;
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';
   const targetHeader = `--- 目标正文｜${roleLabel(context, targetFloor)} ---
 从下文提取已发生的可见画面事实和插图锚点。文风、篇幅、对白格式等正文写作要求仅作引用资料，不用于选图或编写画面描述。版式、分槽和输出结构按本轮任务与适用规范判断。`;
   const userContent = `${memoryText}\n\n${libraryBlock}\n\n${taskBlock}${previous ? `${previous}\n\n` : ''}${targetHeader}\n\n${preparedTarget.promptText}`;
   messages.push({ role: 'user', content: userContent });
+  if (selection && options.dshSession) bindLayoutInputs(messages,selection,preparedTarget.promptText,libraryBlock,options);
   return messages;
 }

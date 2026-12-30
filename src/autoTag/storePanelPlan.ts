@@ -45,7 +45,7 @@ export async function storePanelPlan(plan: PanelPlan): ReturnType<typeof applyMe
   previous.forEach((_, index) => {
     const key = slotKey(chatId, floor, activeSwipe, panelSeq(index));
     if (slots[index]) reconcileGen(key, promptHash(slots[index].tag));
-    else cancelGen(key);
+    else cancelGen(key, '目标插图槽位已删除');
   });
   imagePanel.revision++;
   if (rewrite !== undefined) generatePanelSlot(chatId, floor, activeSwipe, rewrite, slots[rewrite], true);

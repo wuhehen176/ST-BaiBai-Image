@@ -1,6 +1,9 @@
 <script setup lang="ts">
+
+import LayoutLibrary from './LayoutLibrary.vue';
+import { rows } from './layoutLibrary';
 import { alignMossCanvasDimension } from '@/backends/size';
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { settings } from '@/state/settings';
 import Collapsible from '@/components/Collapsible.vue';
 import MangaLayoutEditor from '@/pages/settings/MangaLayoutEditor.vue';
@@ -14,7 +17,6 @@ import {
   type MangaSettings,
   resolveLayouts,
   planningLayouts,
-  orderMangaLayouts,
   type MangaCustomLayout,
   type MangaOrientation,
   canvasOf,
@@ -23,6 +25,7 @@ import {
   resizeMangaPanels,
 } from '@/manga/layouts';
 
+defineProps<{ skillActive: boolean }>();
 const ORIENTATIONS: MangaOrientation[] = ['portrait', 'landscape'];
 
 const draft = ref('');
@@ -161,87 +164,6 @@ function saveQuick(layout: MangaCustomLayout): void {
   if (!storeLayout(layout, originalId)) return;
   quickOpen.value = false;
 }
-
-interface Row {
-  id: string;
-  label: string;
-  usage: string;
-  portrait: number;
-  landscape: number;
-  custom: boolean;
-  disabled: boolean;
-}
-
-/** 管理列表要看全部版式(含停用),所以传一份 disabled 为空的探针设置进 resolveLayouts。 */
-const rows = computed<Row[]>(() => {
-  const probe: MangaSettings = { ...settings.manga, disabled: [] };
-  const byId = new Map<string, Row>();
-  const order: string[] = [];
-  for (const orientation of ORIENTATIONS) {
-    for (const layout of resolveLayouts(probe, orientation)) {
-      if (!byId.has(layout.id)) {
-        byId.set(layout.id, {
-          id: layout.id,
-          label: layout.label,
-          usage: layout.usage ?? '',
-          portrait: 0,
-          landscape: 0,
-          custom: settings.manga.custom.some(entry => entry.id === layout.id),
-          disabled: false,
-        });
-        order.push(layout.id);
-      }
-      const row = byId.get(layout.id)!;
-      if (orientation === 'portrait') row.portrait = layout.panels.length;
-      else row.landscape = layout.panels.length;
-    }
-  }
-  return orderMangaLayouts(order.map(id => ({ ...byId.get(id)!, disabled: settings.manga.disabled.includes(id) })), settings.manga.order);
-});
-
-const allEnabled = computed(()=>rows.value.length>0 && rows.value.every(row=>!row.disabled));
-function setAllEnabled(enabled:boolean) {
-  const ids=new Set(rows.value.map(row=>row.id));
-  settings.manga.disabled=enabled ? settings.manga.disabled.filter(id=>!ids.has(id)) : [...new Set([...settings.manga.disabled,...ids])];
-}
-function moveLayout(from:number,to:number) {
-  const ids=rows.value.map(row=>row.id);
-  if(from<0 || to<0 || from>=ids.length || to>=ids.length || from===to) return;
-  ids.splice(to,0,ids.splice(from,1)[0]); settings.manga.order=ids;
-}
-const draggingLayout=ref('');
-let layoutPointer:number|undefined, layoutList:Element|null=null;
-function startLayoutDrag(event:PointerEvent,id:string) {
-  if(event.button!==0) return;
-  endLayoutDrag(); draggingLayout.value=id; layoutPointer=event.pointerId;
-  layoutList=(event.currentTarget as HTMLElement).closest('.bbi-manga-layout-list');
-  document.addEventListener('pointermove',dragLayout,true);
-  document.addEventListener('pointerup',endLayoutDrag,true);
-  document.addEventListener('pointercancel',endLayoutDrag,true);
-  event.preventDefault();
-}
-function dragLayout(event:PointerEvent) {
-  if(event.pointerId!==layoutPointer || !draggingLayout.value) return;
-  const from=rows.value.findIndex(row=>row.id===draggingLayout.value);
-  if(from<0) { endLayoutDrag(); return; }
-  let to=from,distance=Infinity;
-  layoutList?.querySelectorAll<HTMLElement>('.bbi-manga-layout-card').forEach((row,index)=>{
-    const r=row.getBoundingClientRect(),d=Math.abs(event.clientY-r.top-r.height/2);
-    if(d<distance) { distance=d;to=index; }
-  });
-  moveLayout(from,to);
-}
-function endLayoutDrag() {
-  const active=layoutPointer!==undefined;
-  draggingLayout.value='';layoutPointer=undefined;layoutList=null;
-  if(!active) return;
-  document.removeEventListener('pointermove',dragLayout,true);
-  document.removeEventListener('pointerup',endLayoutDrag,true);
-  document.removeEventListener('pointercancel',endLayoutDrag,true);
-}
-onBeforeUnmount(endLayoutDrag);
-
-const activeCount = computed(() => rows.value.filter(row => !row.disabled).length);
 const builtins = new Set(ORIENTATIONS.flatMap(builtinIds));
 
 function onUsageChange(id: string, event: Event): void {
@@ -391,64 +313,65 @@ function resetBuiltin(id: string): void {
       </select>
     </label>
     <p class="bbi-manga-hint">示意图需要副 API 和 DSH 桥接均支持图片输入。</p>
-    <section class="bbi-manga-library" aria-label="版式清单">
-    <h3>版式清单</h3>
-    <div class="bbi-manga-item-actions">
-      <button type="button" class="bbi-btn bbi-btn-sm" @click="openQuick()">新建版式</button>
-      <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts()">导出全部版式（{{ rows.length }}）</button>
-      <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="importInput?.click()">{{ transferBusy ? '正在导入…' : '导入版式' }}</button>
-      <input ref="importInput" type="file" accept=".json,application/json" aria-label="导入版式 JSON 文件" hidden @change="importLayoutFile" />
-    </div>
-    <p v-if="transferNote" class="bbi-manga-hint" role="status">{{ transferNote }}</p>
-    <p v-if="transferError" class="bbi-manga-error" role="alert">{{ transferError }}</p>
-    <label class="bbi-manga-mini"><input type="checkbox" class="bbi-checkbox" :checked="allEnabled" :indeterminate="activeCount>0 && !allEnabled" :disabled="!rows.length" @change="setAllEnabled(($event.target as HTMLInputElement).checked)" />全部启用（{{ activeCount }}/{{ rows.length }}）</label>
-    <p class="bbi-manga-hint">拖动手柄或用上下方向键排序；格内读序、层级保持。</p>
-    <div class="bbi-manga-layout-list">
-    <div v-for="(row,index) in rows" :key="row.id" class="bbi-manga-item bbi-manga-layout-card" :class="{'is-dragging':draggingLayout===row.id}">
-      <div class="bbi-manga-item-head">
-        <button type="button" class="bbi-btn bbi-btn-sm bbi-manga-grip" aria-label="拖动版式排序，方向键上下移动" title="拖动排序；方向键上下移动" @pointerdown="startLayoutDrag($event,row.id)" @keydown.up.prevent="moveLayout(index,index-1)" @keydown.down.prevent="moveLayout(index,index+1)">⠿</button>
-        <code>{{ row.id }}</code>
-        <span class="bbi-manga-label">{{ row.label }}</span>
-        <span class="bbi-manga-meta">竖 {{ row.portrait }} 格 · 横 {{ row.landscape }} 格{{ row.custom ? ' · 自定义' : '' }}</span>
-        <span v-if="settings.manga.custom.find(item => item.id === row.id)?.canvas" class="bbi-manga-meta">{{ settings.manga.custom.find(item => item.id === row.id)?.canvas?.width }}×{{ settings.manga.custom.find(item => item.id === row.id)?.canvas?.height }}</span>
-      </div>
-      <input
-        class="bbi-input bbi-manga-usage"
-        :value="row.usage"
-        :placeholder="'版式用途'"
-        @change="onUsageChange(row.id, $event)"
-      />
-      <div class="bbi-manga-item-actions">
-        <label class="bbi-manga-mini">
-          <input type="checkbox" class="bbi-checkbox" :checked="!row.disabled" @change="toggleDisabled(row.id)" />
-          启用
-        </label>
-        <button type="button" class="bbi-btn bbi-btn-sm" @click="openQuick(row.id)">编辑版式</button>
-        <button
-          type="button"
-          class="bbi-btn bbi-btn-sm"
-          @click="editing === row.id ? cancel() : startEdit(row.id)"
-        >
-          {{ editing === row.id ? '收起 JSON' : 'JSON 编辑' }}
-        </button>
-        <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts(row.id)">导出</button>
-        <button v-if="row.custom && builtins.has(row.id)" type="button" class="bbi-btn bbi-btn-sm" @click="resetBuiltin(row.id)">恢复内置</button>
-        <button type="button" class="bbi-btn bbi-btn-sm" @click="deleteLayout(row.id)">删除</button>
-      </div>
-
-      <div v-if="editing === row.id" :id="`bbi-manga-editor-${row.id}`" class="bbi-manga-editor">
-        <textarea v-model="draft" class="bbi-input bbi-manga-code" spellcheck="false"></textarea>
+    <LayoutLibrary @toggle="toggleDisabled" @create="openQuick()" @new-json="startNew">
+      <template #batch>
+        <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts()">导出全部版式（{{ rows.length }}）</button>
+        <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="importInput?.click()">{{ transferBusy ? '正在导入…' : '导入版式' }}</button>
+        <input ref="importInput" type="file" accept=".json,application/json" aria-label="导入版式 JSON 文件" hidden @change="importLayoutFile" />
+        <details class="bbi-manga-details">
+          <summary>批量修改画布大小</summary>
+          <div class="bbi-manga-item-actions">
+            <label>宽度 <input v-model.number="batchWidth" class="bbi-input bbi-manga-size" type="number" min="64" max="8192" step="16" @change="alignBatchCanvasInput" /></label>
+            <label>高度 <input v-model.number="batchHeight" class="bbi-input bbi-manga-size" type="number" min="64" max="8192" step="16" @change="alignBatchCanvasInput" /></label>
+            <button type="button" class="bbi-btn bbi-btn-sm" :disabled="quickOpen || !!editing || !rows.length" @click="resizeAllCanvases">一键应用到全部版式（{{ rows.length }}）</button>
+            <button v-if="resizeBackup" type="button" class="bbi-btn bbi-btn-sm" :disabled="!canUndoResize" @click="undoResize">撤销本次调整</button>
+          </div>
+          <p class="bbi-manga-hint">按比例缩放全部版式，保留横竖方向、读序和层级。工作流尺寸须与新画布一致。</p>
+          <p v-if="resizeBackup" class="bbi-manga-hint">修改或新增其他版式后，撤销本次调整按钮将失效。</p>
+          <p v-if="batchError" class="bbi-manga-error" role="alert">{{ batchError }}</p>
+        </details>
+      </template>
+      <template #status>
+        <p v-if="transferNote" class="bbi-manga-hint" role="status">{{ transferNote }}</p>
+        <p v-if="transferError" class="bbi-manga-error" role="alert">{{ transferError }}</p>
+        <p v-if="note" class="bbi-manga-hint" role="status">{{ note }}</p>
+      </template>
+      <template #default="{ row }">
+        <input
+          class="bbi-input bbi-manga-usage"
+          :value="row.usage"
+          :placeholder="'版式用途'"
+          @change="onUsageChange(row.id, $event)"
+        />
         <div class="bbi-manga-item-actions">
-          <button type="button" class="bbi-btn bbi-btn-sm" @click="save">保存</button>
-          <button type="button" class="bbi-btn bbi-btn-sm" @click="cancel">取消</button>
+          <button type="button" class="bbi-btn bbi-btn-sm" @click="openQuick(row.id)">编辑版式</button>
+          <details class="bbi-more">
+            <summary>更多操作</summary>
+            <div class="bbi-manga-item-actions">
+              <button
+                type="button"
+                class="bbi-btn bbi-btn-sm"
+                @click="editing === row.id ? cancel() : startEdit(row.id)"
+                >
+                {{ editing === row.id ? '收起 JSON' : 'JSON 编辑' }}
+              </button>
+              <button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts(row.id)">导出</button>
+              <button v-if="row.custom && builtins.has(row.id)" type="button" class="bbi-btn bbi-btn-sm" @click="resetBuiltin(row.id)">恢复内置</button>
+              <button type="button" class="bbi-btn bbi-btn-sm" @click="deleteLayout(row.id)">删除</button>
+            </div>
+          </details>
         </div>
-        <p v-if="error" class="bbi-manga-error">{{ error }}</p>
-      </div>
-    </div>
 
-    </div>
-    <p v-if="note" class="bbi-manga-hint" role="status">{{ note }}</p>
-    </section>
+        <div v-if="editing === row.id" :id="`bbi-manga-editor-${row.id}`" class="bbi-manga-editor">
+          <textarea v-model="draft" class="bbi-input bbi-manga-code" spellcheck="false"></textarea>
+          <div class="bbi-manga-item-actions">
+            <button type="button" class="bbi-btn bbi-btn-sm" @click="save">保存</button>
+            <button type="button" class="bbi-btn bbi-btn-sm" @click="cancel">取消</button>
+          </div>
+          <p v-if="error" class="bbi-manga-error">{{ error }}</p>
+        </div>
+      </template>
+    </LayoutLibrary>
     <details class="bbi-manga-details">
       <summary>版式设置与维护</summary>
       <label class="bbi-manga-row">
@@ -466,56 +389,44 @@ function resetBuiltin(id: string): void {
           <img :src="atlas.image" :alt="`版式拼图 ${index+1}：${atlas.ids.join('、')}`" style="display:block;width:100%;height:auto" />
         </figure>
       </details>
-    <Collapsible title="漫画规范" :open="false">
-      <p class="bbi-manga-hint">
-        留空沿用后端规范。插件另附版式清单，此处填写内容规则。
-      </p>
-      <textarea v-model="settings.manga.spec" class="bbi-input bbi-manga-code" spellcheck="false" placeholder="粘贴漫画 1080p 规范全文"></textarea>
-    </Collapsible>
-    <Collapsible title="漫画检查指导" :open="false">
-      <p class="bbi-manga-hint">
-        留空沿用常规检查指导或内置默认。
-      </p>
-      <textarea v-model="settings.manga.thinking" class="bbi-input bbi-manga-notes" spellcheck="false" placeholder="粘贴输出前检查指导全文"></textarea>
-    </Collapsible>
+      <p v-if="skillActive" class="bbi-manga-hint">DSH Skill 生效中，漫画规范和检查指导暂不发送。</p>
+      <Collapsible title="漫画规范" :open="false">
+        <p class="bbi-manga-hint">
+          留空沿用后端规范。插件另附版式清单，此处填写内容规则。
+        </p>
+        <textarea v-model="settings.manga.spec" class="bbi-input bbi-manga-code" spellcheck="false" placeholder="粘贴漫画 1080p 规范全文"></textarea>
+      </Collapsible>
+      <Collapsible title="漫画检查指导" :open="false">
+        <p class="bbi-manga-hint">
+          留空沿用常规检查指导或内置默认。
+        </p>
+        <textarea v-model="settings.manga.thinking" class="bbi-input bbi-manga-notes" spellcheck="false" placeholder="粘贴输出前检查指导全文"></textarea>
+      </Collapsible>
 
-    <Collapsible title="版式选择说明" :open="false">
-      <p class="bbi-manga-hint">
-        追加到提示词末尾，补充选版偏好。
-      </p>
-      <textarea v-model="settings.manga.selectionNotes" class="bbi-input bbi-manga-notes" spellcheck="false" placeholder="留空则只输出插件生成的清单"></textarea>
-    </Collapsible>
+      <Collapsible title="版式选择说明" :open="false">
+        <p class="bbi-manga-hint">
+          追加到提示词末尾，补充选版偏好。
+        </p>
+        <textarea v-model="settings.manga.selectionNotes" class="bbi-input bbi-manga-notes" spellcheck="false" placeholder="留空则只输出插件生成的清单"></textarea>
+      </Collapsible>
 
-    <details class="bbi-manga-details">
-      <summary>批量修改画布大小</summary>
-      <div class="bbi-manga-item-actions">
-        <label>宽度 <input v-model.number="batchWidth" class="bbi-input bbi-manga-size" type="number" min="64" max="8192" step="16" @change="alignBatchCanvasInput" /></label>
-        <label>高度 <input v-model.number="batchHeight" class="bbi-input bbi-manga-size" type="number" min="64" max="8192" step="16" @change="alignBatchCanvasInput" /></label>
-        <button type="button" class="bbi-btn bbi-btn-sm" :disabled="quickOpen || !!editing || !rows.length" @click="resizeAllCanvases">一键应用到全部版式（{{ rows.length }}）</button>
-        <button v-if="resizeBackup" type="button" class="bbi-btn bbi-btn-sm" :disabled="!canUndoResize" @click="undoResize">撤销本次调整</button>
-      </div>
-      <p class="bbi-manga-hint">按比例缩放全部版式，保留横竖方向、读序和层级。工作流尺寸须与新画布一致。</p>
-      <p v-if="resizeBackup" class="bbi-manga-hint">修改或新增其他版式后，撤销本次调整按钮将失效。</p>
-      <p v-if="batchError" class="bbi-manga-error" role="alert">{{ batchError }}</p>
-    </details>
       <details class="bbi-manga-details"><summary>旧版兼容</summary>
-    <div class="bbi-manga-row">
-      <label for="bbi-manga-bleed">出框基准（px）</label>
-      <input
-        id="bbi-manga-bleed"
-        class="bbi-input bbi-manga-bleed"
-        type="number"
-        min="16"
-        max="160"
-        step="4"
-        v-model.number="settings.manga.bleed"
-      />
-      <span class="bbi-manga-meta">2 格 ×1.25 · 3 格 ×1 · 4 格 ×0.8 · 5 格以上 ×0.6</span>
-    </div>
-    <p class="bbi-manga-hint">仅用于旧版 X 槽的出框兼容；实际 S 等主体框按编辑器坐标，不受此数值影响。</p>
+        <div class="bbi-manga-row">
+          <label for="bbi-manga-bleed">出框基准（px）</label>
+          <input
+            id="bbi-manga-bleed"
+            class="bbi-input bbi-manga-bleed"
+            type="number"
+            min="16"
+            max="160"
+            step="4"
+            v-model.number="settings.manga.bleed"
+          />
+          <span class="bbi-manga-meta">2 格 ×1.25 · 3 格 ×1 · 4 格 ×0.8 · 5 格以上 ×0.6</span>
+        </div>
+        <p class="bbi-manga-hint">仅用于旧版 X 槽的出框兼容；实际 S 等主体框按编辑器坐标，不受此数值影响。</p>
 
-<div class="bbi-manga-item-actions"><button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts(undefined,true)">导出旧版兼容文件</button><button v-if="settings.manga.deleted.length" type="button" class="bbi-btn bbi-btn-sm" @click="restoreDeleted">恢复已删除的默认版式（{{ settings.manga.deleted.length }}）</button></div></details>
-      <button type="button" class="bbi-btn bbi-btn-sm" @click="startNew">新建 JSON 版式</button>
+      <div class="bbi-manga-item-actions"><button type="button" class="bbi-btn bbi-btn-sm" :disabled="transferBusy || quickOpen || !!editing" @click="exportLayouts(undefined,true)">导出旧版兼容文件</button><button v-if="settings.manga.deleted.length" type="button" class="bbi-btn bbi-btn-sm" @click="restoreDeleted">恢复已删除的默认版式（{{ settings.manga.deleted.length }}）</button></div></details>
     </details>
     <MangaLayoutEditor v-if="quickOpen" :sources="quickSources" :existing-ids="existingIds" :initial-key="quickSource" :editing-id="quickEditingId" @close="quickOpen=false" @save="saveQuick" />
 
@@ -537,13 +448,8 @@ function resetBuiltin(id: string): void {
 </template>
 
 <style scoped>
-.bbi-manga-library { display: flex; flex-direction: column; gap: 10px; }
-.bbi-manga-library h3 { margin: 4px 0; font-size: 16px; }
-.bbi-manga-layout-list { display: grid; gap: 12px; }
-.bbi-manga-grip { cursor: grab; touch-action: none; user-select: none; padding: 4px 8px; }
-.bbi-manga-grip:active { cursor: grabbing; }
-.bbi-manga-layout-card.is-dragging { outline: 1px dashed currentColor; }
-
+.bbi-more summary { cursor:pointer; font-size:13px; padding:6px; }
+.bbi-more[open] { width:100%; }
 .bbi-manga {
   display: flex;
   flex-direction: column;
@@ -566,40 +472,13 @@ function resetBuiltin(id: string): void {
   font-size: 12px;
   color: var(--bbi-danger);
 }
-.bbi-manga-item {
-  border-bottom: 1px solid var(--bbi-line);
-  padding: 16px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.bbi-manga-item-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 14px;
-}
-.bbi-manga-item-head code,
-.bbi-manga-label {
-  font-size: 14px;
-}
-.bbi-manga-meta {
-  font-size: 12px;
-  color: var(--bbi-ink-muted);
-}
 .bbi-manga-item-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.bbi-manga-mini {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-}
+
 .bbi-manga-size { width: 100px; }
 .bbi-manga-item-actions label { display: inline-flex; align-items: center; gap: 5px; }
 .bbi-manga-editor {
@@ -637,6 +516,5 @@ function resetBuiltin(id: string): void {
 @media (max-width: 640px) {
   .bbi-manga .bbi-btn, .bbi-manga-details > summary { min-height: 40px; }
   .bbi-manga-details > summary { align-content: center; }
-  .bbi-manga-mini { min-height: 40px; }
 }
 </style>

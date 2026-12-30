@@ -6,6 +6,7 @@ const props = withDefaults(
   defineProps<{
     /** 标题文本。用 #header 插槽时可留空。 */
     title?: string;
+    summary?: string;
     /** 初始是否展开 */
     open?: boolean;
   }>(),
@@ -23,11 +24,14 @@ const expanded = ref(props.open);
       <!-- 默认只放标题文本;需要在标题行放徽章/元信息时用 #header 插槽覆盖
            (插槽内不要放按钮等可交互元素——整个头本身就是一个 button)。 -->
       <slot name="header">
-        <span class="bbi-collapsible-title">{{ title }}</span>
+        <span class="bbi-title-stack">
+          <span class="bbi-collapsible-title">{{ title }}</span>
+          <span v-if="summary" class="bbi-summary">{{ summary }}</span>
+        </span>
       </slot>
       <Icon name="chevron" class="bbi-collapsible-chevron" />
     </button>
-    <div class="bbi-collapsible-outer">
+    <div class="bbi-collapsible-outer" :inert="!expanded">
       <div class="bbi-collapsible-inner">
         <div class="bbi-collapsible-body">
           <slot />
@@ -38,6 +42,10 @@ const expanded = ref(props.open);
 </template>
 
 <style scoped>
+.bbi-title-stack { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.bbi-summary { font-size: 12px; font-weight: 400; color: var(--bbi-ink-muted); line-height: 1.45; }
+.bbi-collapsible-chevron { flex-shrink: 0; }
+.bbi-collapsible-body > :deep(.bbi-collapsible + .bbi-collapsible) { margin-top: 8px; }
 .bbi-collapsible {
   border: 1px solid var(--bbi-line);
   border-radius: var(--bbi-radius);

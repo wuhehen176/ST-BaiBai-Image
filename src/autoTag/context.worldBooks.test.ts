@@ -79,21 +79,32 @@ describe('专用书单请求隔离', () => {
     await expect(fetchWorldInfo(chat, [0], 'User', 'Alice')).rejects.toThrow('overlay failed');
     expect(mocks.standard).toHaveBeenCalledOnce();
   });
-  it('DSH 仅保护最终激活且未排除的世界书，普通 API 无控制标记', async()=>{
+  it('DSH 仅保护本轮激活清单，已排除的条目不发送，普通 API 无控制标记', async()=>{
     mocks.settings.worldBooks={enabled:true,includeTavern:false,names:['Dedicated','Excluded']};
     mocks.settings.excludes.excludedWorldNames=['Excluded'];
     const active=await fetchWorldInfo(chat,[0],'User','Alice');
     const wrapped=buildWorldInfoSystem(active,true);
-    expect(wrapped).toMatch(/^<<<STB-KEEP>>>\n【世界设定与场景描写参考/);
-    expect(wrapped).toMatch(/\nOcean\n<<<STB-\/KEEP>>>$/);
+    const [status, body] = wrapped.split('<<<STB-/KEEP>>>');
+    expect(status).not.toContain('Ocean');
+    expect(body).toMatch(/【世界书 (\w+)】\nOcean$/);
+    expect(status).toContain(body.match(/【世界书 (\w+)】/)![1]);
     expect(wrapped).not.toContain('Filtered');
     expect(buildWorldInfoSystem(active)).not.toContain('<<<STB-');
   });
-  it('已有保护符号归一化为一对外层标记，跨段正文保持完整',()=>{
+  it('剥离条目中的控制标记，正文留在保护范围外',()=>{
     const wrapped=buildWorldInfoSystem('<<<STB-KEEP>>>\nFIRST_ENTRY\n<<<STB-/KEEP>>>\n\nLAST_ENTRY',true);
     expect(wrapped.match(/<<<STB-KEEP>>>/g)).toHaveLength(1);
     expect(wrapped.match(/<<<STB-\/KEEP>>>/g)).toHaveLength(1);
-    expect(wrapped).toContain('FIRST_ENTRY');expect(wrapped).toContain('LAST_ENTRY');
+    expect(wrapped.split('<<<STB-/KEEP>>>')[1]).toMatch(/FIRST_ENTRY[\s\S]*LAST_ENTRY/);
+  });
+  it('历史段落按内容引用，撤销激活和关闭画风时不继承旧状态', () => {
+    const first = buildWorldInfoSystem('【本轮已激活画风开关：001】\nStyle\n\nOcean', true);
+    const id = first.match(/【世界书 (\w+)】\nOcean/)![1];
+    expect(first.split('<<<STB-/KEEP>>>')[0]).toContain('画风开关：001');
+    const next = buildWorldInfoSystem('Ocean\n\nNew', true).split('<<<STB-/KEEP>>>')[0];
+    expect(next).toContain(id);
+    expect(next).toContain('画风开关：无');
+    expect(buildWorldInfoSystem('', true)).toContain('【本轮世界书有效段落】无');
   });
   it('宿主接口缺失或扫描失败时明确失败，不串用酒馆书单', async () => {
     mocks.settings.worldBooks = { enabled: true, includeTavern: false, names: ['Dedicated'] };

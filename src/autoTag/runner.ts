@@ -1,3 +1,4 @@
+import { textHash } from './textHash';
 import { requestCompletion, requestViaMainApi } from '@/api/client';
 import { dshChannelMode, dshChatId, requestDshCompletion, type DshOperation } from '@/api/dsh';
 import { readBookMemory } from '@/autoTag/bookMemory';
@@ -28,7 +29,7 @@ import {
   markForAutoGenerate,
 } from '@/floor/autoGenerate';
 import { panelSeq, readPanelSlots } from '@/floor/panelSlots';
-import { applyMessageText, type ApplyMessageResult } from '@/st/messageEdit';
+import { applyMessageText, currentSwipeId, isSameMessage, type ApplyMessageResult } from '@/st/messageEdit';
 import { getContext, isAiStoryMessage, type STMessage } from '@/st/context';
 import {
   hasImageTagTrace,
@@ -67,12 +68,7 @@ function diagnostic(event: string, payload: unknown = null): void {
   console.info(`${DIAGNOSTIC_PREFIX} ${event} ${detail}`);
 }
 
-/**
- * 放弃本次运行并交代原因:诊断日志照旧记全量,**手动路径必须同时给 toast**。
- *
- * 手动点击是显式意图,静默 return 在用户那里就等于「按钮点了没反应」——查不出、
- * 也没法反馈。自动路径保持安静(每层楼都弹一次没人受得了),它的去向看诊断日志。
- */
+/* 跳过原因记入诊断日志，手动触发时也提示用户。 */
 function abort(
   floor: number,
   reason: string,
@@ -84,18 +80,8 @@ function abort(
   if (manual) toastr.warning(hint, '柏宝绘');
 }
 
-function activeSwipeId(message: STMessage): number | null {
-  if (!Array.isArray(message.swipes)) return null;
-  return typeof message.swipe_id === 'number' ? message.swipe_id : 0;
-}
-
-function textHash(text: string): string {
-  let hash = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
+function slotTag(message: STMessage, seq: number): string | undefined {
+  return seq < 0 ? readPanelSlots(message)[panelSeq(seq)]?.tag : parseImageTags(message.mes)[seq];
 }
 
 interface RunOptions {
@@ -132,13 +118,23 @@ function describeRebase(report: RebaseReport): string {
 
 async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> {
   const context = getContext();
-  if (context && settings.defaultBackend === 'comfyui' && settings.manga.enabled) {
+  if (context?.getCurrentChatId?.() && settings.defaultBackend === 'comfyui' && settings.manga.enabled) {
     const chatId = dshChatId(context), epoch = layoutEpoch, message = context.chat[floor];
-    const source = message?.mes, swipe = message?.swipe_id;
+    if (!message) return abort(floor, 'floor-changed', opts.manual, '目标楼层不存在');
+    // 排队只锁定消息和重抽版本。轮到本楼时由 runForFloorNow 读取最新正文。
+    const swipe = currentSwipeId(message);
+    const tag = opts.slot && slotTag(message, opts.slot.seq);
     return withLayoutTurn(chatId, async () => {
       const active = getContext();
-      if (epoch !== layoutEpoch || !active || dshChatId(active) !== chatId ||
-        active.chat[floor] !== message || message?.mes !== source || message?.swipe_id !== swipe) return;
+      if (epoch !== layoutEpoch || !active?.getCurrentChatId?.() || dshChatId(active) !== chatId)
+        return abort(floor, 'chat-changed', opts.manual, '聊天已切换');
+      const current = active.chat[floor];
+      if (!current || !isSameMessage(current, message))
+        return abort(floor, 'floor-changed', opts.manual, '目标楼层已被删除或替换');
+      if (currentSwipeId(current) !== swipe)
+        return abort(floor, 'swipe-changed', opts.manual, '目标楼层已切换重抽版本');
+      if (opts.slot && slotTag(current, opts.slot.seq) !== tag)
+        return abort(floor, 'slot-changed', opts.manual, '目标插图已变化，请重新选择');
       await runForFloorNow(floor, opts);
     });
   }
@@ -195,9 +191,8 @@ async function runForFloorNow(floor: number, opts: RunOptions = {}): Promise<voi
   const panel = slot ? slot.seq < 0 : settings.ui.floatingImagePanel;
   const previousPanelSlots = panel ? readPanelSlots(message) : [];
   const rewrite = slot && panel ? panelSeq(slot.seq) : undefined;
-  // 单槽重写的目标:开跑时快照第 seq 条 tag 的原文,写回前用它确认 seq 指的还是同一条
-  // (同提示词编辑弹窗的纪律)。正文这会儿已经没这条 tag = 期间被删/换 swipe,直接放弃。
-  const slotRawTag = slot ? (rewrite === undefined ? parseImageTags(rawSource)[slot.seq] : previousPanelSlots[rewrite]?.tag) : undefined;
+  // 写回时再次核对目标槽位。
+  const slotRawTag = slot && slotTag(message, slot.seq);
   if (slot && slotRawTag === undefined) {
     abort(
       floor,
@@ -244,7 +239,7 @@ async function runForFloorNow(floor: number, opts: RunOptions = {}): Promise<voi
     abort(floor, 'missing-chat-id', opts.manual, '当前没有打开的聊天，本次没有生成生图 tag');
     return;
   }
-  const swipeId = activeSwipeId(message);
+  const swipeId = currentSwipeId(message);
   const dshIdentity = dshChatId(context);
   const identity = `${chatId}\u0000${floor}\u0000${swipeId ?? 'none'}\u0000${textHash(source)}`;
   // 手动是显式意图:即使同一正文自动流程已处理过(比如结论是无需插图)也照跑,
@@ -376,7 +371,7 @@ async function runForFloorNow(floor: number, opts: RunOptions = {}): Promise<voi
         if (candidate?.layoutFallback && layoutSelection) {
           if (!relaxLayoutSelection(layoutSelection)) throw new Error('已无可解除的版式冷却记录');
           console.info('[柏宝绘] 从最早记录解除版式冷却：', candidate.layoutFallback);
-          await prepareLayoutSelectionMessage(messages, layoutSelection);
+          await prepareLayoutSelectionMessage(messages, layoutSelection, !!dshMode);
           dshOperation.pending = undefined;
           attempt = -1; // A bounded new candidate tier, not another failed attempt or accepted round.
           continue;
@@ -639,18 +634,7 @@ export async function requestFloorTags(floor: number, opts: { replace?: boolean 
   await runForFloor(floor, { manual: true, replace: opts.replace });
 }
 
-/**
- * 「AI 重写提示词」的手动入口:只重写并替换第 seq 条 tag(0-based)。
- *
- * 入口在提示词编辑弹窗里(floor/promptEditor.ts)——手改与 AI 改是同一件事的两种手段。
- * 调用方把本函数交给 floor/tagPlanState.ts 的 runTagPlan 托管:请求的生命周期归那个
- * store,**关掉弹窗不中断重写**。
- *
- * 画的仍是原来那个瞬间:写回按 seq 原位替换,模型返回的 position 不参与,措辞口径见
- * slotPlan.buildSlotTaskNote(把该槽位当前提示词喂回去当锚点)。
- * 分析基底剔除全部旧 tag(AI 不该把 tag 当正文),强制输出 1 张;本楼其它 tag 与图片
- * 一字不动,旧图留在该槽位历史里。本次 AI 输出的 changes 一律忽略(首次全量分析时已建档)。
- */
+/** 单槽重写由 tagPlanState 托管，关闭编辑弹窗不中断请求。 */
 export async function requestSlotTag(floor: number, seq: number): Promise<void> {
   await runForFloor(floor, { manual: true, slot: { seq } });
 }

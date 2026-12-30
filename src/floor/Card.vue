@@ -70,6 +70,7 @@ const props = defineProps<{
   staleEntry: BbiImageEntry | null;
   /** 所在聊天 id(水合时传入):槽位 key 的一部分,不再各自去 getContext 取。 */
   chatId: string;
+  panelPages?: import('./panelWindow').PanelPages;
 }>();
 
 type Phase = 'pending' | 'queued' | 'generating' | 'ready' | 'stale' | 'error';
@@ -77,31 +78,27 @@ type Phase = 'pending' | 'queued' | 'generating' | 'ready' | 'stale' | 'error';
 const key = computed(() => slotKey(props.chatId, props.messageId, props.swipeId, props.seq));
 const hash = computed(() => promptHash(props.tag));
 
-/**
- * 文件仍在的那部分历史。**卡片一律用它,不用 props.history**。
- *
- * 图库现在能直接删 user/images 下的文件,而那张图的指针还留在本楼的 extra 里
- * (图库按目录列图、指针在某个聊天里,两者无反向索引,扫全库反查不可行——
- * 见 floor/missingImages.ts 顶部)。破指针不过滤掉的话:翻页器会多出翻得到却是空的格子,
- * 折叠条的「N 张」也跟着虚高。
- *
- * 过滤只看**已确认 404**的图(missingImages 册),不是猜的:没被标记的图一律当作还在。
- */
+// 只过滤图库已确认 404 的记录，避免翻页器和折叠计数包含失效图片。
 const liveHistory = computed(() => props.history.filter(entry => !isImageMissing(entry.path)));
 /** 旧提示词结果同样要对账:它的文件一样可能被图库删掉。 */
 const liveStale = computed(() =>
   props.staleEntry && !isImageMissing(props.staleEntry.path) ? props.staleEntry : null,
 );
 
-/** 翻页位置:默认最新一张。history 变化(新图落盘 / 删掉破指针)后自动跟到最新。 */
-const index = ref(liveHistory.value.length ? liveHistory.value.length - 1 : 0);
-watch(
-  () => liveHistory.value.length,
-  length => {
-    // 删掉的若是当前这张,index 会越界 → 钳回最后一张;新图落盘则跟到最新
-    index.value = length ? length - 1 : 0;
-  },
-);
+// 面板卡片滚出缓冲区后只保留选中的历史图 ID。
+const saved = props.panelPages?.get(key.value);
+const previous = saved && saved.latest === liveHistory.value.at(-1)?.generationId
+  ? liveHistory.value.findIndex(entry => entry.generationId === saved.selected) : -1;
+const index = ref(previous >= 0 ? previous : Math.max(0, liveHistory.value.length - 1));
+watch(() => liveHistory.value.length, length => {
+  props.panelPages?.delete(key.value);
+  index.value = Math.max(0, length - 1);
+});
+watch(index, i => {
+  const entry = liveHistory.value[i];
+  if (entry && i < liveHistory.value.length - 1) props.panelPages?.set(key.value, { selected: entry.generationId, latest: liveHistory.value.at(-1)!.generationId });
+  else props.panelPages?.delete(key.value);
+});
 
 const promptOpen = ref(false);
 
@@ -255,9 +252,9 @@ async function generate(): Promise<void> {
   await generateSlot({
     chatId, messageId, swipeId, seq, tag, prompt, nl, negative,
     characters: characters.map(character => ({ ...character })), size,
-  }, () => {
+  }, floor => {
     const context = getContext();
-    if (context) hydrateMessage(messageId, context);
+    if (context) hydrateMessage(floor, context);
   });
 }
 
@@ -376,11 +373,8 @@ function downloadCurrent(): void {
 watch(hash, current => reconcileGen(key.value, current), { immediate: true });
 
 onMounted(() => {
-  // 「写入 tag 后自动生成图片」:本槽位带着标记水合挂载 → 消费标记并直接开始生成。
-  // **标记一律先消费再判断**:留着它会在日后同槽位重现(比如用户删掉旧图)时被新卡片
-  // 误认领,凭空开跑一次用户没点过的生成。判定本身抽成 shouldAutoGenerate 纯函数
-  // (本组件没有单测,留在这儿锁不住),口径见 floor/autoGenerate.ts。
-  // 未配置后端时不跑(卡片维持 pending,显示配置引导);标记同样已消费掉。
+  // 面板由 storePanelPlan 直接排队，滚动重挂不消费正文自动生图标记。
+  if (props.panelPages) return;
   if (!props.chatId) return;
   const mode = consumeAutoGenerate(props.chatId, props.messageId, props.swipeId, props.seq);
   if (!mode) return;
@@ -428,6 +422,7 @@ onMounted(() => {
         v-if="imageSrc"
         class="bbi-figure__img"
         :src="imageSrc"
+        :loading="panelPages ? 'lazy' : undefined"
         alt="生图结果"
         @click="openImage"
         @error="onImageError"

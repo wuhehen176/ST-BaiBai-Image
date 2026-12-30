@@ -44,19 +44,23 @@ export function relaxLayoutSelection(selection: LayoutSelection): boolean {
   return false;
 }
 
-export function createLayoutSelection(
-  context: Pick<STContext, 'chatMetadata'>, manga: MangaSettings,
-  sizes: Record<Orientation, ImageSize | null>, lockedSize: Orientation | null,
-): LayoutSelection {
+export function matchingLayouts(manga: MangaSettings, sizes: LayoutSelection['sizes'], lockedSize: Orientation | null) {
   const compatible = (orientation: Orientation) => {
     const size = sizes[orientation];
     if (!size || lockedSize && lockedSize !== orientation) return [];
     return planningLayouts(manga, orientationOf(size.width, size.height))
       .filter(layout => layout.canvas.width === size.width && layout.canvas.height === size.height);
   };
+  return { portrait: compatible('portrait'), landscape: compatible('landscape') };
+}
+
+export function createLayoutSelection(
+  context: Pick<STContext, 'chatMetadata'>, manga: MangaSettings,
+  sizes: Record<Orientation, ImageSize | null>, lockedSize: Orientation | null,
+): LayoutSelection {
   const rounds = manga.singleImageMode ? 0 : normalizeCooldownRounds(manga.cooldownRounds);
   const selection: LayoutSelection = {
-    layouts: { portrait: compatible('portrait'), landscape: compatible('landscape') },
+    layouts: matchingLayouts(manga, sizes, lockedSize),
     sizes,
     recent: rounds ? recentRounds(context).slice(-rounds) : [], released: 0, lockedSize, rounds, selectionNotes:manga.selectionNotes, visual:manga.catalogMode==='image', singleImageMode:manga.singleImageMode===true,
   };
@@ -114,12 +118,12 @@ export function setLayoutSelectionMessage(messages: ChatMsg[], selection: Layout
 }
 
 /** Atlas covers the entire compatible catalog; cooldown changes only the text whitelist. */
-export async function prepareLayoutSelectionMessage(messages: ChatMsg[], selection: LayoutSelection): Promise<void> {
+export async function prepareLayoutSelectionMessage(messages: ChatMsg[], selection: LayoutSelection, deferAtlas=false): Promise<void> {
   setLayoutSelectionMessage(messages,selection);
   if (!selection.visual) return;
   const atlases=buildLayoutAtlases(selection.layouts);
   if (!atlases.length) return;
-  const catalog=['【会话完整版式空间目录】覆盖全部启用且画布相容的版式，每张图4套；panel 编号就是 item.panel，F位置[左,上,宽,高]%相对整页；宽高比按实际尺寸、面积按轮廓计算且未扣遮挡，均不保证文字容量。图册不是本轮白名单，冷却限制另行下发。',
+  const catalog=['【会话完整版式空间目录】覆盖全部启用且画布相容的版式，每图至多4套；panel 编号就是 item.panel，F位置[左,上,宽,高]%相对整页；宽高比按实际尺寸、面积按轮廓计算且未扣遮挡，均不保证文字容量。图册不是本轮白名单，冷却限制另行下发。',
     '<<<STB-KEEP>>>',
     selection.singleImageMode
       ? '【会话版式选择规则】单图模式：只从本轮全页单格白名单选择，同轮可复用同一ID，不做跨轮布局冷却；每个images项独立成图，panel固定1。图册只提供几何，不授予额外槽位权限。'
@@ -131,10 +135,14 @@ export async function prepareLayoutSelectionMessage(messages: ChatMsg[], selecti
     '<<<STB-/KEEP>>>'].join('\n');
   const revision=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([atlases.map(atlas=>atlas.svg),catalog]))))]
     .map(byte=>byte.toString(16).padStart(2,'0')).join('');
-  const images: string[]=[];
-  for (const atlas of atlases) images.push(await rasterizeLayoutAtlas(atlas.svg));
-  // Conservative grouping for other APIs; DSH regroups using its live capabilities.
-  messages.push(...layoutAtlasMessages(images,atlases.map(atlas=>`${atlas.orientation}，layout ID ${atlas.ids.join('、')}`),4,revision,catalog));
+  const labels=atlases.map(atlas=>`${atlas.orientation}，layout ID ${atlas.ids.join('、')}`);
+  async function renderAtlas(limit: number) {
+    const images: string[]=[];
+    for (const atlas of atlases) images.push(await rasterizeLayoutAtlas(atlas.svg));
+    return layoutAtlasMessages(images,labels,limit,revision,catalog);
+  }
+  if (deferAtlas) messages.push({role:'user',content:ATLAS_IMAGE_HEADER,atlasRevision:revision,renderAtlas});
+  else messages.push(...await renderAtlas(4));
 }
 
 export function validateLayoutSelection(plan: ImagePlan, selection: LayoutSelection): string[] {

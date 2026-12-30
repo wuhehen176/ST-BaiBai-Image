@@ -34,7 +34,8 @@ import {
   ORIENTATION_LOCKS,
   settings,
 } from '@/state/settings';
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { useRowDrag } from '@/components/useRowDrag';
+import { computed, nextTick, ref, watch } from 'vue';
 
 const testing = ref(false);
 const configuring = ref(false);
@@ -244,43 +245,17 @@ function moveLora(from: number, to: number) {
   if (from < 0 || to < 0 || from >= rows.length || to >= rows.length || from === to) return;
   rows.splice(to, 0, rows.splice(from, 1)[0]);
 }
-const draggingLora = shallowRef<ComfyLoraEntry | null>(null);
-let loraPointer: number | undefined;
-let loraDragGroup: Element | null = null;
-function startLoraDrag(event: PointerEvent, lora: ComfyLoraEntry) {
-  if (event.button !== 0) return;
+const { dragging: draggingLora, start: startLoraDrag, stop: endLoraDrag } =
+  useRowDrag<ComfyLoraEntry>('.wf-group', '.wf-lora-row', lora => active.value.simple.loras.indexOf(lora), moveLora);
+const loraSummary = computed(() => {
+  const entries = active.value.simple.loras;
+  return entries.filter(entry => entry.enabled !== false).length + '/' + entries.length + ' 已启用';
+});
+const workflowTools = ref(false);
+watch(() => active.value.id, () => {
   endLoraDrag();
-  draggingLora.value = lora;
-  loraPointer = event.pointerId;
-  loraDragGroup = (event.currentTarget as HTMLElement).closest('.wf-group');
-  document.addEventListener('pointermove', dragLora, true);
-  document.addEventListener('pointerup', endLoraDrag, true);
-  document.addEventListener('pointercancel', endLoraDrag, true);
-  event.preventDefault();
-}
-function dragLora(event: PointerEvent) {
-  if (!draggingLora.value || event.pointerId !== loraPointer) return;
-  const from = active.value.simple.loras.indexOf(draggingLora.value);
-  if (from < 0) { endLoraDrag(); return; }
-  const rows = loraDragGroup?.querySelectorAll<HTMLElement>('.wf-lora-row');
-  if (!rows?.length) return;
-  let to = from, distance = Infinity;
-  rows.forEach((row, index) => {
-    const rect = row.getBoundingClientRect(), d = Math.abs(event.clientY - (rect.top + rect.height / 2));
-    if (d < distance) { to = index; distance = d; }
-  });
-  moveLora(from, to);
-}
-function endLoraDrag() {
-  draggingLora.value = null;
-  loraPointer = undefined;
-  loraDragGroup = null;
-  document.removeEventListener('pointermove', dragLora, true);
-  document.removeEventListener('pointerup', endLoraDrag, true);
-  document.removeEventListener('pointercancel', endLoraDrag, true);
-}
-watch(() => active.value.id, endLoraDrag);
-onBeforeUnmount(endLoraDrag);
+  workflowTools.value = false;
+});
 
 const simpleState = computed(() => {
   const invalid = validateSimpleConfig(active.value.simple);
@@ -428,7 +403,7 @@ function applyAssist() {
             class="bbi-btn conn-use"
             type="button"
             @click="settings.defaultBackend = 'comfyui'"
-          >
+            >
             使用此渠道出图
           </button>
           <button class="bbi-btn" type="button" :disabled="testing" @click="onTestConnection">
@@ -438,7 +413,7 @@ function applyAssist() {
         </div>
       </Collapsible>
 
-      <Collapsible title="工作流" :open="false">
+      <Collapsible title="工作流" :summary="active.name" :open="false">
         <div class="wf-row">
           <span class="bbi-field-label">当前工作流</span>
           <input
@@ -461,45 +436,46 @@ function applyAssist() {
             :options="workflowOptions"
             aria-label="当前工作流"
           />
-          <span v-if="!renaming" class="wf-ops">
-            <button
-              class="bbi-icon-btn wf-op"
-              type="button"
-              title="重命名当前工作流"
-              aria-label="重命名当前工作流"
-              @click="startRename"
+          <button v-if="!renaming" type="button" class="bbi-btn bbi-btn-sm" :aria-expanded="workflowTools" @click="workflowTools = !workflowTools">管理</button>
+        </div>
+        <div v-if="workflowTools && !renaming" class="wf-ops">
+          <button
+            class="bbi-btn bbi-btn-sm"
+            type="button"
+            title="重命名当前工作流"
+            aria-label="重命名当前工作流"
+            @click="workflowTools = false; startRename()"
             >
-              <Icon name="edit" :size="14" />
-            </button>
-            <button
-              class="bbi-icon-btn wf-op"
-              type="button"
-              title="新建一套空工作流"
-              aria-label="新建一套空工作流"
-              @click="addWorkflow"
+            <Icon name="edit" :size="14" /> 重命名
+          </button>
+          <button
+            class="bbi-btn bbi-btn-sm"
+            type="button"
+            title="新建一套空工作流"
+            aria-label="新建一套空工作流"
+            @click="addWorkflow"
             >
-              <Icon name="plus" :size="14" />
-            </button>
-            <button
-              class="bbi-icon-btn wf-op"
-              type="button"
-              title="复制当前工作流(含开关与尺寸)"
-              aria-label="复制当前工作流"
-              @click="duplicateWorkflow"
+            <Icon name="plus" :size="14" /> 新建
+          </button>
+          <button
+            class="bbi-btn bbi-btn-sm"
+            type="button"
+            title="复制当前工作流(含开关与尺寸)"
+            aria-label="复制当前工作流"
+            @click="duplicateWorkflow"
             >
-              <Icon name="copy" :size="14" />
-            </button>
-            <button
-              class="bbi-icon-btn wf-op wf-remove"
-              type="button"
-              :disabled="!canRemove"
-              :title="canRemove ? '删除当前工作流' : '至少要保留一套工作流'"
-              aria-label="删除当前工作流"
-              @click="confirmDeleteOpen = true"
+            <Icon name="copy" :size="14" /> 复制
+          </button>
+          <button
+            class="bbi-btn bbi-btn-sm wf-remove"
+            type="button"
+            :disabled="!canRemove"
+            :title="canRemove ? '删除当前工作流' : '至少要保留一套工作流'"
+            aria-label="删除当前工作流"
+            @click="confirmDeleteOpen = true"
             >
-              <Icon name="trash" :size="14" />
-            </button>
-          </span>
+            <Icon name="trash" :size="14" /> 删除
+          </button>
         </div>
 
         <!-- 分界:线以下的开关、尺寸与 JSON 均跟随当前选中的这一套 -->
@@ -517,7 +493,7 @@ function applyAssist() {
               role="tab"
               :aria-selected="active.mode === opt.value"
               @click="active.mode = opt.value"
-            >
+              >
               {{ opt.label }}
             </button>
           </div>
@@ -526,7 +502,7 @@ function applyAssist() {
             class="bbi-prompt-state wf-state"
             :class="`is-${simpleState.tone}`"
             :title="simpleState.detail || undefined"
-          >
+            >
             {{ simpleState.text }}
           </span>
         </div>
@@ -589,7 +565,7 @@ function applyAssist() {
               role="tab"
               :aria-selected="active.orientationLock === opt.value"
               @click="active.orientationLock = opt.value"
-            >
+              >
               {{ opt.label }}
             </button>
           </div>
@@ -599,11 +575,10 @@ function applyAssist() {
         </p>
 
         <!-- 简易模式:选模型填参数,JSON 由插件按模板组装。
-             分组排布(模型/LoRA/采样/提示词),字段行统一「短标签列 + 输入列」网格,避免长标签把输入框挤得参差不棁。 -->
+        分组排布(模型/LoRA/采样/提示词),字段行统一「短标签列 + 输入列」网格,避免长标签把输入框挤得参差不棁。 -->
         <template v-if="active.mode === 'simple'">
-          <section class="wf-group">
+          <Collapsible title="模型配置" :summary="active.simple.template + ' · ' + (active.simple.model || '未选模型')" :open="false" class="wf-group">
             <div class="wf-group-head">
-              <span class="bbi-field-label">模型</span>
               <span class="wf-group-tools">
                 <span v-if="fetchStatus" class="bbi-field-hint">{{ fetchStatus }}</span>
                 <button
@@ -611,7 +586,7 @@ function applyAssist() {
                   type="button"
                   :disabled="fetching"
                   @click="onFetchModels()"
-                >
+                  >
                   <Icon name="refresh" :size="12" />
                   {{ fetching ? '拉取中…' : lists ? '刷新列表' : '拉取模型列表' }}
                 </button>
@@ -640,7 +615,7 @@ function applyAssist() {
                 v-if="meta.modelKind === 'unet'"
                 class="wf-gguf"
                 title="模型是 GGUF 格式(用 UnetLoaderGGUF 加载);从列表选择会自动识别"
-              >
+                >
                 <input v-model="active.simple.gguf" type="checkbox" class="bbi-checkbox" />
                 GGUF
               </label>
@@ -664,11 +639,9 @@ function applyAssist() {
               />
             </div>
             <p v-if="active.simple.template === 'moss'" class="bbi-field-hint">文本编码器类型：moss_image；VAE 请选择 Flux2 VAE。</p>
-          </section>
-
-          <section class="wf-group">
+          </Collapsible>
+          <Collapsible title="LoRA" :summary="loraSummary" :open="false" class="wf-group">
             <div class="wf-group-head">
-              <span class="bbi-field-label">LoRA</span>
               <label class="wf-lora-all">
                 <input type="checkbox" class="bbi-checkbox" :checked="allLorasEnabled" :indeterminate="someLorasEnabled && !allLorasEnabled" :disabled="!active.simple.loras.length" @change="toggleAllLoras" />
                 全部启用
@@ -679,7 +652,7 @@ function applyAssist() {
                 title="添加 LoRA(可多个串联)"
                 aria-label="添加 LoRA"
                 @click="addLora"
-              >
+                >
                 <Icon name="plus" :size="14" />
               </button>
             </div>
@@ -702,14 +675,14 @@ function applyAssist() {
                 @open="openLoraOptions"
               />
               <label class="wf-lora-weight"><span>强度</span><input
-                class="bbi-input wf-lora-str"
-                type="number"
-                v-model.number="lora.strength"
-                min="0"
-                max="2"
-                step="0.05"
-                title="强度"
-                aria-label="LoRA 强度"
+                  class="bbi-input wf-lora-str"
+                  type="number"
+                  v-model.number="lora.strength"
+                  min="0"
+                  max="2"
+                  step="0.05"
+                  title="强度"
+                  aria-label="LoRA 强度"
               /></label>
               <button
                 class="bbi-icon-btn wf-op wf-remove"
@@ -717,19 +690,15 @@ function applyAssist() {
                 title="删除此 LoRA"
                 aria-label="删除此 LoRA"
                 @click="removeLora(index)"
-              >
+                >
                 <Icon name="trash" :size="14" />
               </button>
             </div>
             <p v-if="active.simple.loras.length" class="bbi-field-hint wf-lora-hint">
               按列表从上到下加载；拖动手柄排序，关闭保留权重。触发词填入正面提示词。
             </p>
-          </section>
-
-          <section class="wf-group">
-            <div class="wf-group-head">
-              <span class="bbi-field-label">采样</span>
-            </div>
+          </Collapsible>
+          <Collapsible title="采样参数" :summary="active.simple.steps + ' 步 · ' + (active.simple.template === 'flux' ? 'Guidance ' + active.simple.guidance : 'CFG ' + active.simple.cfg)" :open="false" class="wf-group">
             <div class="wf-params">
               <label class="wf-param">
                 <span>步数</span>
@@ -756,12 +725,8 @@ function applyAssist() {
                 <BbiCombo v-model="active.simple.scheduler" :options="schedulerOptions" placeholder="normal" aria-label="调度器" />
               </label>
             </div>
-          </section>
-
-          <section class="wf-group">
-            <div class="wf-group-head">
-              <span class="bbi-field-label">提示词</span>
-            </div>
+          </Collapsible>
+          <Collapsible title="固定提示词" :summary="active.simple.positive || (meta.supportsNegative && active.simple.negative) ? '已配置' : '未配置'" :open="false" class="wf-group">
             <div class="wf-prompts">
               <BbiTextarea
                 v-model="active.simple.positive"
@@ -777,44 +742,47 @@ function applyAssist() {
                 :placeholder="active.generateNegative ? '固定负面:通用负面词;AI 生成的动态负面追加在后' : '固定负面:仅使用这里填写的负面词'"
               />
             </div>
-          </section>
+          </Collapsible>
 
         </template>
 
         <!-- 自定义模式:粘贴 API 格式 JSON -->
         <template v-else>
-        <div class="wf-json-head">
-          <span class="bbi-field-label">工作流 JSON</span>
-          <span class="wf-json-tools">
-            <span
-              class="bbi-prompt-state wf-state"
-              :class="`is-${workflowState.tone}`"
-              :title="workflowState.detail || undefined"
-            >
-              {{ workflowState.text }}
+          <div class="wf-json-head">
+            <span class="bbi-field-label">工作流 JSON</span>
+            <span class="wf-json-tools">
+              <span
+                class="bbi-prompt-state wf-state"
+                :class="`is-${workflowState.tone}`"
+                :title="workflowState.detail || undefined"
+                >
+                {{ workflowState.text }}
+              </span>
             </span>
+          </div>
+          <BbiTextarea
+            v-model="active.workflow"
+            :rows="8"
+            :max-rows="24"
+            mono
+            placeholder='{"3": {"class_type": "KSampler", ...}, ...}'
+          />
+          <p class="bbi-field-hint wf-hint">
+            「Save (API Format)」导出；可用 %prompt% %negative_prompt% %seed% %nl% %width% %height%
+          </p>
+          <Collapsible title="工作流工具" :open="false" class="wf-group">
+            <p class="bbi-field-hint">自动配置占位符会把节点、模型名和本地路径发送给生成 tag 使用的 API。</p>
             <button
               class="bbi-btn bbi-btn-primary bbi-btn-sm"
               type="button"
               :disabled="configuring || !active.workflow.trim()"
               title="AI 判断节点用途并自动配置占位符；工作流节点、模型名和本地路径会发送给设置页「生成 tag 使用」的 API"
               @click="onAutoConfigure"
-            >
+              >
               <Icon name="sparkles" :size="12" />
               {{ configuring ? '分析中…' : 'AI 自动配置' }}
             </button>
-          </span>
-        </div>
-        <BbiTextarea
-          v-model="active.workflow"
-          :rows="8"
-          :max-rows="24"
-          mono
-          placeholder='{"3": {"class_type": "KSampler", ...}, ...}'
-        />
-        <p class="bbi-field-hint wf-hint">
-          「Save (API Format)」导出；可用 %prompt% %negative_prompt% %seed% %nl% %width% %height%
-        </p>
+          </Collapsible>
         </template>
       </Collapsible>
     </div>
@@ -826,7 +794,7 @@ function applyAssist() {
       confirm-icon="trash"
       tone="danger"
       @confirm="confirmRemoveWorkflow"
-    >
+      >
       确定删除工作流「{{ active.name || '未命名工作流' }}」？删除后无法恢复。
     </ConfirmDialog>
 
@@ -837,7 +805,7 @@ function applyAssist() {
         role="dialog"
         aria-modal="true"
         aria-label="预览 AI 配置的工作流"
-      >
+        >
         <header class="bbi-modal-head">
           <span class="bbi-modal-title">预览工作流修改</span>
           <button class="bbi-icon-btn" type="button" aria-label="关闭" @click="closeAssist">
@@ -851,7 +819,7 @@ function applyAssist() {
             v-for="change in assistResult.changes"
             :key="`${change.node}:${change.input}`"
             class="workflow-change"
-          >
+            >
             <span class="workflow-change-role">{{ purposeLabels[change.purpose] }}</span>
             <code>{{ change.node }}.inputs.{{ change.input }}</code>
           </div>
@@ -901,7 +869,8 @@ function applyAssist() {
 .wf-ops {
   display: flex;
   gap: 4px;
-  justify-self: end;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .wf-op {
   width: 30px;
@@ -937,7 +906,7 @@ function applyAssist() {
   min-width: 0;
 }
 .wf-group {
-  padding: 10px 0 2px;
+  margin-top: 10px;
 }
 .wf-group-head {
   display: flex;

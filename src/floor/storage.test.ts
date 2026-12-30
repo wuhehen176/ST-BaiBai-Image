@@ -51,7 +51,6 @@ describe('promptHash', () => {
     expect(promptHash('<bbi_image>a</bbi_image>')).not.toBe(
       promptHash('<bbi_image>b</bbi_image>'),
     );
-    // 编辑提示词内容 → hash 变化（stale 检测的根基）
     expect(promptHash('<bbi_image>1girl, cat</bbi_image>')).not.toBe(
       promptHash('<bbi_image>1girl, dog</bbi_image>'),
     );
@@ -87,7 +86,6 @@ describe('sidecar naming', () => {
   });
 
   it('returns empty for files this plugin did not name', () => {
-    // 外来文件算出来的侧写名必然 404,不该白发请求
     expect(sidecarPathFor('/user/images/柏宝绘_a/photo.png')).toBe('');
     expect(sidecarPathFor('/user/files/bbi-vibe-thumb-x.jpg')).toBe('');
     expect(sidecarPathFor('')).toBe('');
@@ -612,6 +610,7 @@ describe('deleteImageResult', () => {
     });
 
     await expect(deleteImageResult(0, 0, 'h', 'g1')).rejects.toThrow('Save failed');
+    expect(latestEntry(readStore(message), 0, 'h', 0)?.generationId).toBe('g1');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,44 @@
+.bbi-channel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.bbi-icon-mini {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--bbi-line-strong);
+  border-radius: var(--bbi-radius-sm);
+  background: var(--bbi-surface);
+  color: var(--bbi-ink-soft);
+  cursor: pointer;
+  font-size: 14px;
+}
+.bbi-icon-mini:hover {
+  color: var(--bbi-accent);
+  border-color: var(--bbi-accent);
+}
+.bbi-icon-mini:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 弹窗底部:spacer 把删除键推到最左,与右侧操作分隔 */
+.bbi-modal-foot-spacer {
+  flex: 1 1 auto;
+}
+/* 危险操作按钮:描边低调,hover 才显红,避免误触 */
+.bbi-btn-danger {
+  color: var(--bbi-danger);
+  border-color: var(--bbi-line-strong);
+}
+.bbi-btn-danger:hover {
+  color: var(--bbi-danger);
+  border-color: var(--bbi-danger);
+  background: var(--bbi-danger-soft);
+}

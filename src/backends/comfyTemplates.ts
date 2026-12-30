@@ -457,6 +457,18 @@ function buildQwenWorkflow(simple: ComfySimpleConfig, values: SimpleGenValues): 
   nodes['3'] = { class_type: 'VAELoader', inputs: { vae_name: simple.vae.trim() } };
 
   const chain = applyLoras(nodes, simple.loras, true, ['1', 0], null);
+  let model = chain.model;
+  if (moss) {
+    nodes['11'] = {
+      class_type: 'ModelAttentionBackend',
+      inputs: { model, attention: 'comfy kitchen attention' },
+    };
+    nodes['12'] = {
+      class_type: 'SkipLayerGuidanceDiTSimple',
+      inputs: { model: ['11', 0], double_layers: '', single_layers: '22', start_percent: 0, end_percent: 1 },
+    };
+    model = ['12', 0];
+  }
 
   nodes['4'] = {
     class_type: 'CLIPTextEncode',
@@ -468,7 +480,7 @@ function buildQwenWorkflow(simple: ComfySimpleConfig, values: SimpleGenValues): 
   };
   nodes['6'] = {
     class_type: 'ModelSamplingAuraFlow',
-    inputs: { shift: simple.shift, model: chain.model },
+    inputs: { shift: simple.shift, model },
   };
   nodes['7'] = {
     class_type: moss ? 'EmptyFlux2LatentImage' : 'EmptySD3LatentImage',

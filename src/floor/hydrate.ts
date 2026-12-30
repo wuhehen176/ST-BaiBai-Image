@@ -5,7 +5,7 @@ import { clearAutoGenerateFlags } from '@/floor/autoGenerate';
 import { cardStyleSheet, cardStyleTextFallback } from '@/floor/cardStyles';
 import { onChatMutation } from '@/floor/chatObserver';
 import { setNaiConcurrency } from '@/floor/genQueue';
-import { clearAllGen, pruneGenSlots } from '@/floor/genState';
+import { clearAllGen, pruneGenSlots, rebaseGenAfterDeletion } from '@/floor/genState';
 import { clearAllTagPlans } from '@/floor/tagPlanState';
 import { SlotRegistry } from '@/floor/registry';
 import { resolveSlotAnchors } from '@/floor/slotAnchors';
@@ -348,8 +348,6 @@ export function bindFloorHydration(): boolean {
   };
   const onFullReload = () => {
     clearAutoGenerateFlags();
-    // A deleted/switched chat no longer owns in-flight generation work.
-    clearAllGen();
     // 提示词规划同理:旧聊天的在途规划由 runner 的 cancelAll 中止,这里只清展示态
     clearAllTagPlans();
     // 楼层号在新聊天里指向别的楼,已提示过的记录一并作废,否则新聊天里同号楼永久静默
@@ -365,8 +363,15 @@ export function bindFloorHydration(): boolean {
   if (eventTypes.MORE_MESSAGES_LOADED) {
     eventSource.on(eventTypes.MORE_MESSAGES_LOADED, onVisibleReload);
   }
-  eventSource.on(eventTypes.MESSAGE_DELETED, onFullReload);
-  eventSource.on(eventTypes.CHAT_CHANGED, onFullReload);
+  eventSource.on(eventTypes.MESSAGE_DELETED, () => {
+    const current = getContext();
+    if (current) rebaseGenAfterDeletion(current.chat);
+    onFullReload();
+  });
+  eventSource.on(eventTypes.CHAT_CHANGED, () => {
+    clearAllGen();
+    onFullReload();
+  });
 
   scheduleHydration(hydrateAll, hydrateVisible);
 

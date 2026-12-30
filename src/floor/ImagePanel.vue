@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
-import Card from '@/floor/Card.vue';
-import { imagePanel, panelSeq, readPanelSlots, type PanelSlot } from '@/floor/panelSlots';
-import { historyEntries, latestStaleEntry, promptHash, readStore } from '@/floor/storage';
+import PanelItem from './PanelItem.vue';
+import { createPanelWindow, savePanelPosition, restorePanelPosition } from './panelWindow';
+import { imagePanel, readPanelSlots, type PanelSlot } from '@/floor/panelSlots';
 import { getContext } from '@/st/context';
-import { parseImageTagContent } from '@/st/imageTagRegex';
 import '@/floor/card.css';
 
 const props = defineProps<{ visible: boolean }>();
@@ -146,7 +145,9 @@ function onHeaderKey(event: KeyboardEvent): void {
   saveRect(adjustRect(panelRect.value, event.shiftKey ? 'se' : 'move', ...delta));
 }
 
+const panelWindow = createPanelWindow();
 const groups = computed(() => {
+  if (!props.visible) return [];
   void imagePanel.revision;
   const ctx = getContext();
   const chatId = ctx?.getCurrentChatId();
@@ -155,21 +156,7 @@ const groups = computed(() => {
     const slots = readPanelSlots(message);
     if (!slots.length) return [];
     const swipeId = message.swipe_id ?? 0;
-    const store = readStore(message);
-    const images = slots.map((slot, index) => {
-      const seq = panelSeq(index);
-      const hash = promptHash(slot.tag);
-      const { tag: prompt, ...content } = parseImageTagContent(slot.tag);
-      const history = historyEntries(store, swipeId, hash, seq);
-      return {
-        slot,
-        props: {
-          ...content, chatId, messageId: floor, swipeId, seq, prompt, tag: slot.tag, history,
-          staleEntry: history.length ? null : latestStaleEntry(store, swipeId, hash, seq),
-        },
-      };
-    });
-    return [{ floor, chatId, swipeId, images }];
+    return [{ floor, chatId, swipeId, slots }];
   });
 });
 
@@ -205,57 +192,27 @@ async function jumpToText(floor: number, slot: PanelSlot): Promise<void> {
   (matches.length === 1 ? matches[0] : message).scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
-let restoredList: HTMLElement | null = null;
-let restoreTop: number | null = null;
-
-function scrollKey(chatId: string): string {
-  return `bbi.imagePanel.scroll.v1:${chatId}`;
-}
-
-function restoreScroll(): void {
-  const list = scrollList.value;
-  if (!props.visible || !list || list !== restoredList || restoreTop === null) return;
-  list.scrollTop = restoreTop;
-  if (Array.from(list.querySelectorAll('img')).every(img => img.complete)) restoreTop = null;
-}
-
-function cancelRestore(): void {
-  restoreTop = null;
-}
-
 function rememberScroll(): void {
-  const list = scrollList.value;
-  const chatId = groups.value[0]?.chatId;
-  if (!props.visible || !list || list !== restoredList || !chatId || restoreTop !== null) return;
-  try {
-    localStorage.setItem(scrollKey(chatId), String(list.scrollTop));
-  } catch {
-    // 看图仍可在存储被禁用时使用。
-  }
+  if (scrollList.value) savePanelPosition(scrollList.value);
 }
 
 function focusFloor(): void {
   closeButton.value?.focus({ preventScroll: true });
   const list = scrollList.value;
-  const chatId = groups.value[0]?.chatId;
-  if (!list || !chatId) return;
-  if (list !== restoredList) {
-    restoredList = list;
-    try {
-      const top = Number(localStorage.getItem(scrollKey(chatId)));
-      restoreTop = Number.isFinite(top) && top > 0 ? top : null;
-    } catch {
-      restoreTop = null;
-    }
-  }
-  if (imagePanel.floor !== null) {
-    cancelRestore();
-    list.querySelector(`[data-floor="${imagePanel.floor}"]`)?.scrollIntoView({ block: 'start' });
-    rememberScroll();
+  if (!list || !list.dataset.chat) return;
+  panelWindow.setChat(list.dataset.chat);
+  const floor = imagePanel.floor;
+  imagePanel.floor = null;
+  if (floor !== null) {
+    list.querySelector(`[data-floor="${floor}"]`)?.scrollIntoView({ block: 'start' });
   } else {
-    restoreScroll();
+    restorePanelPosition(list);
   }
 }
+
+watch(() => props.visible, visible => {
+  if (!visible) rememberScroll();
+});
 
 let unsubscribe = () => {};
 onMounted(() => {
@@ -269,7 +226,6 @@ onMounted(() => {
     unsubscribe = () => events.filter(Boolean).forEach(event => eventSource.off?.(event, refresh));
   }
   refresh();
-  if (props.visible) focusFloor();
 });
 onUnmounted(() => {
   window.removeEventListener('resize', onViewportChange);
@@ -282,7 +238,7 @@ watch([() => props.visible, () => imagePanel.openRequest, scrollList], () => {
 
 <template>
   <aside
-    v-show="visible"
+    v-if="visible"
     class="bbi-image-panel"
     :data-desktop="desktop ? '' : undefined"
     :style="panelStyle"
@@ -313,23 +269,21 @@ watch([() => props.visible, () => imagePanel.openRequest, scrollList], () => {
     </header>
     <div
       :key="groups[0]?.chatId"
+      :data-chat="groups[0]?.chatId"
       ref="scrollList"
       class="image-panel-scroll"
       tabindex="0"
       aria-label="插图列表"
       @scroll.passive="rememberScroll"
-      @load.capture="restoreScroll"
-      @error.capture="restoreScroll"
-      @wheel.passive="cancelRestore"
-      @pointerdown="cancelRestore"
-      @keydown="cancelRestore"
     >
       <p v-if="!groups.length" class="image-panel-empty">这个聊天还没有保存到面板的插图。</p>
       <section v-for="group in groups" :key="`${group.chatId}/${group.floor}/${group.swipeId}`" :data-floor="group.floor">
         <h3>第 {{ group.floor }} 楼</h3>
-        <article v-for="{ slot, props } in group.images" :key="props.seq" class="image-panel-item">
+        <article v-for="(slot, index) in group.slots" :key="index" class="image-panel-item"
+          :data-slot="`${group.floor}-${index}`">
           <button class="image-panel-jump" type="button" @click="jumpToText(group.floor, slot)">回到正文</button>
-          <Card v-bind="props" />
+          <PanelItem :viewport="panelWindow" :chat-id="group.chatId" :floor="group.floor"
+            :swipe-id="group.swipeId" :index="index" :tag="slot.tag" />
         </article>
       </section>
     </div>

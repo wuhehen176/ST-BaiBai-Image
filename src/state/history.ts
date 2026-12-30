@@ -296,7 +296,7 @@ export function failImage(id: number, message: string, aborted = false): void {
   if (record?.kind !== 'image') return;
   record.status = aborted ? 'aborted' : 'error';
   record.durationMs = Date.now() - record.startedAt;
-  record.error = aborted ? '' : message;
+  record.error = message;
 }
 
 /** 清空(页面上的「清空」按钮)。 */

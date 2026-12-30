@@ -1,3 +1,6 @@
+import type { ChatMsg, DshSessionRequest, WireMessage } from './messages';
+export type { ChatMsg, DshSessionRequest, WireMessage } from './messages';
+
 import { getContext } from '@/st/context';
 import { ApiError, responseError } from './errors';
 export { ApiError } from './errors';
@@ -24,40 +27,6 @@ import {
 const GENERATE_URL = '/api/backends/chat-completions/generate';
 const DEFAULT_TIMEOUT_SEC = 180;
 
-export interface ChatMsg {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
-  /** Local attachments; encoded as OpenAI image_url blocks only at the wire boundary. */
-  images?: string[];
-  /** Local atlas labels used to regroup images against bridge capabilities. */
-  atlasLabels?: string[];
-  atlasRevision?: string;
-  atlasCatalog?: string;
-  /** Local grouping only; never forwarded as an OpenAI message field. */
-  purpose?: 'prefix' | 'spec' | 'contract' | 'check';
-}
-
-export interface DshSessionRequest {
-  protocol_version: 1;
-  session_mode?: 'dedicated';
-  client_id?: string;
-  task_id?: string;
-  source_chat_id?: string;
-  /** Optional assertion of the administrator-managed binding; the bridge loads the Skill. */
-  skill_id?: string;
-  /** Explicitly opt in/out of the administrator-bound Skill for this request. */
-  skill_enabled?: boolean;
-  layout_atlas?: { hash: string; message_indices: number[] };
-  chat_id: string;
-  session_id?: string;
-  request_id: string;
-  action: 'generate' | 'sync_rules' | 'reset';
-  fixed_message_count: number;
-  fixed_message_types: NonNullable<ChatMsg['purpose']>[];
-  target?: { floor: number; swipe_id: number | null; revision: string };
-}
-
-export type WireMessage = { role: ChatMsg['role']; content: string | ({type:'text';text:string}|{type:'image_url';image_url:{url:string;detail:'high'}})[] };
 export function wireMessages(messages: ChatMsg[]): WireMessage[] {
   return messages.map(({role,content,images})=>{
     if (!images?.length) return {role,content};
@@ -272,7 +241,7 @@ export function buildRequestBody(
         ...common,
       };
 
-  // 排除参数:把用户指定的字段从 body 删掉,规避不接受这些参数的兼容端点报错。
+  // 兼容不支持的渠道字段。
   for (const p of channel.excludeParams ?? []) {
     const key = p.trim();
     if (dshSession && ['messages','stream','custom_include_body','custom_include_headers','chat_completion_source','custom_url'].includes(key)) throw new ApiError(`DSH 持久会话不能排除参数 ${key}`);

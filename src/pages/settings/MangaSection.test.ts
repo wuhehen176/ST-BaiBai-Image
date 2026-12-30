@@ -9,10 +9,11 @@ vi.mock('@/state/settings', async () => {
   return { settings: reactive({ manga: mangaDefaults() }) };
 });
 import { settings } from '@/state/settings';
+import Library from './LayoutLibrary.vue';
 import Section from './MangaSection.vue';
 import { confirmDialog } from '@/components/confirm';
 
-function section() {
+function section(component: typeof Section | typeof Library = Section) {
   let state: any;
   const renderer = createRenderer<any, any>({
     createElement:()=>({}), createText:()=>({}), createComment:()=>({}),
@@ -20,7 +21,7 @@ function section() {
     parentNode:()=>null, nextSibling:()=>null,
   });
   const app = renderer.createApp(defineComponent({ setup() {
-    state = (Section as any).setup({}, { expose:()=>{} });
+    state = (component as any).setup({}, { expose:()=>{} });
     return ()=>null;
   } }));
   app.provide(ssrContextKey, {}); app.mount({});
@@ -30,30 +31,39 @@ function section() {
 describe('可视化编辑保存',()=>{
   beforeEach(()=>{ settings.manga=mangaDefaults(); });
   it('版式排序持久化且影响候选顺序，不改变分格坐标、读序和层级',()=>{
-    const {state,close}=section();
+    const {state,close}=section(Library);
     const ids=state.rows.value.map((row:any)=>row.id);
     const original=resolveLayouts(settings.manga,'portrait');
-    state.moveLayout(1,0);
+    state.move(1,0);
     expect(state.rows.value.slice(0,2).map((row:any)=>row.id)).toEqual([ids[1],ids[0]]);
     const restored=normalizeManga(JSON.parse(JSON.stringify(settings.manga)));
     const resolved=resolveLayouts(restored,'portrait');
     expect(resolved.slice(0,2).map(row=>row.id)).toEqual([ids[1],ids[0]]);
     for(const layout of original) expect(resolved.find(row=>row.id===layout.id)).toEqual(layout);
-    state.moveLayout(-1,0);state.moveLayout(0,ids.length);
+    state.move(-1,0);state.move(0,ids.length);
     expect(settings.manga.order).toEqual(restored.order);
+    close();
+  });
+  it('筛选后排序不移动未显示的版式', () => {
+    const { state, close } = section(Library);
+    const ids = state.rows.value.map((row: any) => row.id);
+    settings.manga.disabled = [ids[1]];
+    state.enabledOnly.value = true;
+    state.move(1, 0);
+    expect(settings.manga.order).toEqual([ids[2], ids[1], ids[0], ...ids.slice(3)]);
     close();
   });
   it('一键开关所有可见版式，保留删除状态和隐藏项的设置',()=>{
     settings.manga.deleted=['balanced_2'];
     settings.manga.disabled=['hidden_layout','balanced_1'];
-    const {state,close}=section();
+    const {state,close}=section(Library);
     const ids=state.rows.value.map((row:any)=>row.id);
-    expect(state.allEnabled.value).toBe(false);
-    state.setAllEnabled(true);
-    expect(state.allEnabled.value).toBe(true);
+    expect(state.enabledCount.value === ids.length).toBe(false);
+    state.toggleAll({ target: { checked: true } });
+    expect(state.enabledCount.value === ids.length).toBe(true);
     expect(settings.manga.disabled).toEqual(['hidden_layout']);
-    state.setAllEnabled(false);
-    expect(state.activeCount.value).toBe(0);
+    state.toggleAll({ target: { checked: false } });
+    expect(state.enabledCount.value).toBe(0);
     expect(new Set(settings.manga.disabled)).toEqual(new Set(['hidden_layout',...ids]));
     expect(settings.manga.deleted).toEqual(['balanced_2']);
     close();

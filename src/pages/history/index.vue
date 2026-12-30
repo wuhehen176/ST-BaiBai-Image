@@ -148,7 +148,7 @@ function copyAll(record: HistoryRecord): void {
     record.kind === 'llm' && record.promptTokens !== null
       ? `提示词 token：${tokenLabel(record)}`
       : '',
-    record.error ? `错误：${record.error}` : '',
+    record.error ? `${record.status === 'aborted' ? '取消原因' : '错误'}：${record.error}` : '',
     ...(record.kind === 'llm' ? [cacheLabel(record),
       record.cacheReadTokens !== null ? `缓存命中 token：${record.cacheReadTokens}` : '',
       record.completionTokens !== null ? `输出 token：${record.completionTokens}` : '',
@@ -225,7 +225,7 @@ function copyAll(record: HistoryRecord): void {
           <span v-for="(f, i) in facts(record)" :key="i" class="bbi-hist-fact">{{ f }}</span>
         </div>
 
-        <p v-if="record.error" class="bbi-hist-error">{{ record.error }}</p>
+        <p v-if="record.error" class="bbi-hist-error">{{ record.status === 'aborted' ? '取消原因：' : '' }}{{ record.error }}</p>
 
         <p
           v-if="record.kind === 'llm' && record.tokensEstimated && record.promptTokens !== null"

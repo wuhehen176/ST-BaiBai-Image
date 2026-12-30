@@ -187,8 +187,7 @@ export function appendEntry(
 /* —— CAS 写回 —— */
 
 /**
- * 读-改-写循环：mutate 基于当前 store 返回新 store，写回前校验引用未被
- * 并发写入替换，冲突则基于最新 store 重试（DESIGN-FLOOR-UI.md §7.2）。
+ * 写回前检查图片索引是否已更换，保存失败时只回滚仍属于本次写入的索引。
  */
 export async function mutateStore(
   ctx: STContext,
@@ -222,17 +221,20 @@ export async function mutateStore(
   for (let attempt = 0; attempt < 5; attempt++) {
     const message = ctx.chat[messageId];
     if (!message) return false;
-    if (!message.extra) message.extra = {};
-    let store = message.extra[BBI_IMAGE_EXTRA_KEY] as BbiImageStore | undefined;
-    if (!store) {
-      // 首次建立：同步写回空对象确立引用（无 await，无竞态窗口）
-      message.extra[BBI_IMAGE_EXTRA_KEY] = {};
-      store = message.extra[BBI_IMAGE_EXTRA_KEY] as BbiImageStore;
+    const extra = message.extra ??= {};
+    const previous = extra[BBI_IMAGE_EXTRA_KEY] as BbiImageStore | undefined;
+    const next = mutate(previous ?? {});
+    if (message.extra !== extra || extra[BBI_IMAGE_EXTRA_KEY] !== previous) continue;
+    extra[BBI_IMAGE_EXTRA_KEY] = next;
+    try {
+      await ctx.saveChat();
+    } catch (error) {
+      if (message.extra?.[BBI_IMAGE_EXTRA_KEY] === next) {
+        if (previous === undefined) delete message.extra[BBI_IMAGE_EXTRA_KEY];
+        else message.extra[BBI_IMAGE_EXTRA_KEY] = previous;
+      }
+      throw error;
     }
-    const next = mutate(store);
-    if (message.extra[BBI_IMAGE_EXTRA_KEY] !== store) continue; // 并发写入，重试
-    message.extra[BBI_IMAGE_EXTRA_KEY] = next;
-    await ctx.saveChat();
     return true;
   }
   console.warn('[柏宝绘] extra 写入重试耗尽，放弃本次写入');
@@ -414,7 +416,7 @@ export async function saveExternalImage(
 }
 
 /**
- * 完整保存流程（DESIGN-FLOOR-UI.md §7.6）：
+ * 保存流程：
  * 图片二进制落盘 → extra 写指针（先文件后指针，避免孤儿指针）；
  * 指针写失败则文件留作孤儿，由后续清理兜底。
  */
@@ -426,7 +428,7 @@ export async function saveImageResult(
   seed: number,
   result: ComfyImageResult,
   meta?: GenerationMeta,
-  ownsSlot?: () => boolean,
+  resolveFloor?: () => number,
 ): Promise<BbiImageEntry> {
   const ctx = getContext();
   if (!ctx?.saveChat) throw new Error('SillyTavern 上下文不可用');
@@ -444,7 +446,7 @@ export async function saveImageResult(
     result,
     meta,
   );
-  if (ownsSlot && !ownsSlot()) throw new DOMException('生图任务已失效', 'AbortError');
+  const floor = resolveFloor?.() ?? messageId;
 
   const entry: BbiImageEntry = {
     generationId: genId,
@@ -458,7 +460,7 @@ export async function saveImageResult(
     ...(meta ? { meta } : {}),
   };
 
-  const saved = await mutateStore(ctx, messageId, store => appendEntry(store, swipeId, hash, entry),
+  const saved = await mutateStore(ctx, floor, store => appendEntry(store, swipeId, hash, entry),
     seq < 0 ? swipeId : undefined);
   if (!saved) {
     console.warn('[柏宝绘] 图片已上传但 extra 写入失败，文件留作孤儿', path);

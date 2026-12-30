@@ -13,10 +13,12 @@ interface ImageInput {
 }
 
 export interface DshCapabilities {
+  managed_sessions?: { initial_generate?: boolean };
+  layout_inputs?: { supported?: boolean; version?:number };
   skill_updates?: { mode?: string; toggle?: string; retry?: string };
   layout_atlas?: { supported?: boolean; mode?: string; managed?: boolean };
   image_input?: ImageInput;
-  client_endpoints?: { id?: unknown; enabled?: unknown; skillId?: unknown; persistentSession?: boolean }[];
+  client_endpoints?: { id?: unknown; enabled?: unknown; skillId?: unknown; persistentSession?: boolean; fixedChatId?: string }[];
 }
 
 /** Match the paired adapter's credential only to its configured service origin. */
@@ -32,19 +34,38 @@ function authorization(channel: ApiChannel): string {
   return channel.key ? `Bearer ${channel.key}` : '';
 }
 
-/** Reuse the same authenticated, read-only capability endpoint for images and Skill binding. */
+// Share only outstanding probes. A later turn must see Skill and routing changes.
+const probes=new Map<string,Promise<DshCapabilities>>();
+
 export async function readDshCapabilities(channel: ApiChannel, signal?: AbortSignal): Promise<DshCapabilities> {
   const url=new URL('/v1/bridge/capabilities',channel.url);
+  signal?.throwIfAborted();
   const auth=authorization(channel);
+  const key=JSON.stringify([url.href,auth]);
+  let probe=probes.get(key);
+  if (!probe) {
+    probe=fetchCapabilities(url,auth).finally(()=>probes.delete(key));
+    probes.set(key,probe);
+  }
+  if (!signal) return probe;
+  // Cancelling one caller must not cancel a different chat's handshake.
+  return new Promise((resolve,reject)=>{
+    const abort=()=>reject(signal.reason);
+    signal.addEventListener('abort',abort,{once:true});
+    void probe.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+  });
+}
+
+async function fetchCapabilities(url: URL, auth: string): Promise<DshCapabilities> {
   try {
     const response=await fetch(url.href,{method:'GET',headers:auth ? {Authorization:auth} : {},credentials:'omit',cache:'no-store',
-      signal:AbortSignal.any([AbortSignal.timeout(8000),...(signal ? [signal] : [])])});
+      signal:AbortSignal.timeout(8000)});
     if (!response.ok) throw new ApiError(`DSH 能力检查失败（HTTP ${response.status}），请检查桥接版本、地址与认证。`,response.status);
     const data:unknown=await response.json();
     if (!data || typeof data!=='object' || Array.isArray(data)) throw new ApiError('DSH 能力接口未返回有效对象。');
     return data as DshCapabilities;
   } catch(error) {
-    if (signal?.aborted || error instanceof ApiError) throw error;
+    if (error instanceof ApiError) throw error;
     throw new ApiError('无法读取 DSH 能力，请确认桥接已启动、浏览器可访问该地址且允许当前酒馆来源。');
   }
 }

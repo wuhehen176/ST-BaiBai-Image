@@ -176,7 +176,15 @@ describe('buildSimpleWorkflow - moss', () => {
     expect(node(wf,'2').inputs).toEqual({clip_name:'qwen3.5_9b.safetensors',type:'moss_image'});
     expect(node(wf,'3').inputs.vae_name).toBe('flux2-vae.safetensors');
     expect(node(wf,'7')).toEqual({class_type:'EmptyFlux2LatentImage',inputs:{width:VALUES.width,height:VALUES.height,batch_size:1}});
-    expect(node(wf,'6').inputs).toEqual({shift:5,model:['300',0]});
+    expect(node(wf,'11')).toEqual({
+      class_type: 'ModelAttentionBackend',
+      inputs: { model: ['300', 0], attention: 'comfy kitchen attention' },
+    });
+    expect(node(wf,'12')).toEqual({
+      class_type: 'SkipLayerGuidanceDiTSimple',
+      inputs: { model: ['11', 0], double_layers: '', single_layers: '22', start_percent: 0, end_percent: 1 },
+    });
+    expect(node(wf,'6').inputs).toEqual({shift:5,model:['12',0]});
     expect(node(wf,'4').inputs.clip).toEqual(['2',0]);
     expect(node(wf,'5').inputs).toEqual({text:'blurry',clip:['2',0]});
     expect(node(wf,'8').inputs).toMatchObject({steps:50,cfg:3,sampler_name:'euler',scheduler:'sgm_uniform',model:['6',0],positive:['4',0],negative:['5',0],latent_image:['7',0]});

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAYOUT_HISTORY_KEY } from './layoutCooldown';
+import { LAYOUT_HISTORY_KEY, withLayoutTurn } from './layoutCooldown';
 import { applyMangaFrames, mangaDefaults } from '@/manga/layouts';
-import { requestFloorTags } from './runner';
+import { bindAutoTagging, requestFloorTags, requestSlotTag } from './runner';
+import { dshChatId } from '@/api/dsh';
 import { readPanelSlots } from '@/floor/panelSlots';
 import { renderWorkflowTemplate } from '@/backends/comfyui';
 import { newChannel, newComfyWorkflow, settings } from '@/state/settings';
@@ -65,7 +66,8 @@ it('keeps panel plans with their swipe and resumes inline insertion when disable
   const first = h.context.chat[0];
   first.swipes = ['Different story.', story];
   first.swipe_id = 1;
-  first.swipe_info = [{ extra: { existing: true } }, {}];
+  first.extra = { floorOnly: true };
+  first.swipe_info = [{ extra: { existing: true } }, { extra: { swipeOnly: true } }];
   settings.ui.floatingImagePanel = true;
   h.responses = [response('a'), response('b')];
 
@@ -75,9 +77,15 @@ it('keeps panel plans with their swipe and resumes inline insertion when disable
   expect(first.swipes).toEqual(['Different story.', story]);
   expect(first.swipe_info[0].extra).toEqual({ existing: true });
   const saved = JSON.parse(JSON.stringify(first));
+  expect(saved.extra.floorOnly).toBe(true);
+  expect(saved.extra).not.toHaveProperty('swipeOnly');
+  expect(saved.swipe_info[1].extra.swipeOnly).toBe(true);
+  expect(saved.swipe_info[1].extra).not.toHaveProperty('floorOnly');
   const [slot] = readPanelSlots(saved.swipe_info[1]);
   expect(slot.excerpt).toBe(story);
   expect(JSON.parse(parseImageTagContent(slot.tag).tag).layout).toBe('a');
+  delete saved.extra;
+  expect(readPanelSlots(saved)).toEqual([slot]);
 
   settings.ui.floatingImagePanel = false;
   await requestFloorTags(1);
@@ -290,4 +298,67 @@ it('uses the ST-bridge entry without local session switches and updates fixed ru
   }
   expect(writtenLayouts(0)).toEqual(['a']);
   expect(writtenLayouts(1)).toEqual(['b']);
+});
+
+describe('queued manga floors', () => {
+  it('sends the latest story once when duplicate renders occur behind a queued turn', async () => {
+    const ctx = h.context;
+    const events = new Map<string, (...args: unknown[]) => void>();
+    Object.assign(ctx.eventTypes, { GENERATION_STARTED: 'start', CHARACTER_MESSAGE_RENDERED: 'render' });
+    ctx.eventSource.on = (event, callback) => { events.set(event, callback); };
+    settings.ui.floatingImagePanel = true;
+    h.responses = [response('a')];
+    bindAutoTagging();
+    const key = dshChatId(ctx);
+    vi.useFakeTimers();
+    try {
+      await withLayoutTurn(key, async () => {
+        events.get('start')!('normal', {}, false);
+        events.get('render')!(1, 'normal');
+        events.get('render')!(1, 'normal');
+        vi.advanceTimersByTime(1);
+        expect(h.messages).toHaveLength(0);
+        ctx.chat[1].mes = 'The reader closes the book.';
+      });
+    } finally { vi.useRealTimers(); }
+    await withLayoutTurn(key, async () => {});
+    expect(h.messages).toHaveLength(1);
+    expect(JSON.stringify(h.messages[0])).toContain(ctx.chat[1].mes);
+    expect(readPanelSlots(ctx.chat[1])[0].excerpt).toBe(ctx.chat[1].mes);
+    expect(readPanelSlots(ctx.chat[0])).toHaveLength(0);
+  });
+
+  it('accepts a replacement object for the same message and reads its updated text', async () => {
+    const chat = h.context.chat;
+    chat[1].send_date = '2026-12-30T00:00:01Z';
+    h.responses = [response('a')];
+    const request = requestFloorTags(1);
+    chat[1] = { ...chat[1], mes: 'The reader walks outside.' };
+    await request;
+    expect(JSON.stringify(h.messages)).toContain('The reader walks outside.');
+    expect(writtenLayouts(1)).toEqual(['a']);
+  });
+
+  it.each(['deleted','replaced','swipe','chat','slot','panel'])('skips an invalidated target (%s)', async change => {
+    const ctx = h.context;
+    const message = ctx.chat[0];
+    message.send_date = '2026-12-30T00:00:01Z';
+    message.swipes = [story, 'Other story.'];
+    message.swipe_id = 0;
+    const tag = '<bbi_image>old</bbi_image>';
+    const slot = { tag, sourceLine: 0, excerpt: story };
+    if (change === 'slot') message.mes += tag;
+    if (change === 'panel') message.extra = { bbiPanelSlots: [slot] };
+    const request = change === 'slot' ? requestSlotTag(0, 0)
+      : change === 'panel' ? requestSlotTag(0, -1) : requestFloorTags(0);
+    if (change === 'deleted') ctx.chat.shift();
+    if (change === 'replaced') ctx.chat[0] = { ...message, send_date: '2026-12-30T00:00:02Z' };
+    if (change === 'swipe') message.swipe_id = 1;
+    if (change === 'chat') ctx.getCurrentChatId = () => 'other chat';
+    if (change === 'slot') message.mes = story + '<bbi_image>new</bbi_image>';
+    if (change === 'panel') slot.tag = '<bbi_image>new</bbi_image>';
+    await request;
+    expect(h.messages).toHaveLength(0);
+    expect(h.saved).toHaveLength(0);
+  });
 });

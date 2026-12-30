@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import type { STMessage } from '@/st/context';
 
 /**
  * 楼层卡片「生成运行态」的模块级 store。
@@ -57,7 +58,7 @@ const records = reactive(new Map<string, GenRecord>());
  * AbortController 另存一张普通 Map,不进 reactive:
  * controller 不是展示数据,包成 Proxy 只有开销没有收益。
  */
-const controllers = new Map<string, AbortController>();
+const tasks = new Map<string, { controller: AbortController; handle: GenHandle; message?: STMessage }>();
 
 export function getGenRecord(key: string): GenRecord | undefined {
   return records.get(key);
@@ -70,19 +71,22 @@ let nextToken = 1;
 export interface GenHandle {
   signal: AbortSignal;
   token: number;
+  key: string;
+  floor: number;
 }
 
 /**
  * 开始一次生成:登记运行态并返回本次任务句柄。
  * 同 key 已有在途任务时先中止旧的(同一槽位不允许两个任务并存,后发者为准)。
  */
-export function beginGen(key: string, hash: string, phase: GenPhase = 'generating'): GenHandle {
-  controllers.get(key)?.abort();
+export function beginGen(key: string, hash: string, phase: GenPhase = 'generating', message?: STMessage): GenHandle {
+  cancelGen(key, '同一插图槽位启动了新的生图任务');
   const controller = new AbortController();
-  controllers.set(key, controller);
   const token = nextToken++;
+  const handle = { signal: controller.signal, token, key, floor: Number(key.split('|').at(-3)) };
+  tasks.set(key, { controller, handle, message });
   records.set(key, { phase, error: '', queueAhead: null, retry: null, hash, token });
-  return { signal: controller.signal, token };
+  return handle;
 }
 
 /** 票据不符 = 调用来自已被取代的旧任务,一律忽略。 */
@@ -122,7 +126,7 @@ export function setGenRetry(
 export function clearGen(key: string, token?: number): void {
   // 不带 token 表示无条件清(取消/全量重建);带 token 时只有本任务仍在位才清
   if (token !== undefined && !owned(key, token)) return;
-  controllers.delete(key);
+  tasks.delete(key);
   records.delete(key);
 }
 
@@ -130,7 +134,7 @@ export function clearGen(key: string, token?: number): void {
 export function failGen(key: string, token: number, message: string): void {
   const record = owned(key, token);
   if (!record) return;
-  controllers.delete(key);
+  tasks.delete(key);
   record.phase = 'error';
   record.error = message;
   record.queueAhead = null;
@@ -139,8 +143,8 @@ export function failGen(key: string, token: number, message: string): void {
 }
 
 /** 用户取消:中止在途请求并清运行态。无在途任务时是安全空操作。 */
-export function cancelGen(key: string): void {
-  controllers.get(key)?.abort();
+export function cancelGen(key: string, reason = '手动取消生图'): void {
+  tasks.get(key)?.controller.abort(new DOMException(reason, 'AbortError'));
   clearGen(key);
 }
 
@@ -152,15 +156,37 @@ export function cancelGen(key: string): void {
 export function reconcileGen(key: string, hash: string): boolean {
   const record = records.get(key);
   if (!record || record.hash === hash) return false;
-  cancelGen(key);
+  cancelGen(key, '插图提示词已更改');
   return true;
 }
 
-/** 中止并清空全部(切聊天 / 删楼后的全量重建)。 */
+/** 切换聊天后，原聊天的任务无法继续回填。 */
 export function clearAllGen(): void {
-  for (const controller of controllers.values()) controller.abort();
-  controllers.clear();
+  for (const key of tasks.keys()) cancelGen(key, '酒馆切换或重新载入了聊天');
   records.clear();
+}
+
+export function rebaseGenAfterDeletion(chat: STMessage[]): void {
+  const survivors = [...tasks].flatMap(([key, task]) => {
+    if (!task.message) return [];
+    const floor = chat.indexOf(task.message);
+    if (floor < 0) {
+      cancelGen(key, '目标楼层已删除');
+      return [];
+    }
+    return [{ task, record: records.get(key)!, floor }];
+  });
+  // Clear the old indices before inserting shifted tasks, which may reuse those keys.
+  tasks.clear();
+  records.clear();
+  for (const { task, record, floor } of survivors) {
+    const parts = task.handle.key.split('|');
+    parts[parts.length - 3] = String(floor);
+    task.handle.key = parts.join('|');
+    task.handle.floor = floor;
+    tasks.set(task.handle.key, task);
+    records.set(task.handle.key, record);
+  }
 }
 
 /**
@@ -185,7 +211,7 @@ export function pruneGenSlots(
   for (const key of [...records.keys()]) {
     if (!key.startsWith(prefix)) continue;
     const seq = Number(key.slice(prefix.length));
-    if (Number.isInteger(seq) && seq >= keepCount) cancelGen(key);
+    if (Number.isInteger(seq) && seq >= keepCount) cancelGen(key, '目标插图槽位已删除');
   }
 }
 

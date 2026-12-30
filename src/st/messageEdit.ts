@@ -8,7 +8,7 @@ function activeEditorText(floor: number): string | null {
   return findMessage(floor)?.querySelector<HTMLTextAreaElement>('#curEditTextarea')?.value ?? null;
 }
 
-function currentSwipeId(message: STMessage): number | null {
+export function currentSwipeId(message: STMessage): number | null {
   if (!Array.isArray(message.swipes)) return null;
   return typeof message.swipe_id === 'number' ? message.swipe_id : 0;
 }
@@ -59,6 +59,15 @@ export interface MessageExtraUpdate {
   key: string;
   /** undefined = 删除该键。 */
   value: unknown;
+}
+
+function updatedExtra(previous: STMessage['extra'], updates: MessageExtraUpdate[]) {
+  const next = { ...previous };
+  for (const { key, value } of updates) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  return next;
 }
 
 interface ExtraOnlyEdit {
@@ -116,22 +125,17 @@ export async function applyMessageText(
   const previousSwipeText = swipeId !== null ? message.swipes?.[swipeId] : undefined;
   const swipeInfo = !writesText && swipeId !== null ? message.swipe_info?.[swipeId] : undefined;
   const previousSwipeExtra = swipeInfo?.extra;
-  const nextExtra = updates.length ? { ...previousExtra } : undefined;
+  const nextExtra = updates.length ? updatedExtra(previousExtra, updates) : undefined;
+  const nextSwipeExtra = swipeInfo && updates.length ? updatedExtra(previousSwipeExtra, updates) : undefined;
   if (writesText) setMessageText(message, change);
-  if (nextExtra) {
-    for (const { key, value } of updates) {
-      if (value === undefined) delete nextExtra[key];
-      else nextExtra[key] = value;
-    }
-    message.extra = nextExtra;
-    if (swipeInfo) swipeInfo.extra = nextExtra;
-  }
+  if (nextExtra) message.extra = nextExtra;
+  if (swipeInfo && nextSwipeExtra) swipeInfo.extra = nextSwipeExtra;
 
   try {
     await context.saveChat();
   } catch (error) {
     if (writesText || (message.extra === nextExtra && currentSwipeId(message) === swipeId)) message.extra = previousExtra;
-    if (swipeInfo && swipeInfo.extra === nextExtra) swipeInfo.extra = previousSwipeExtra;
+    if (swipeInfo && swipeInfo.extra === nextSwipeExtra) swipeInfo.extra = previousSwipeExtra;
     if (writesText) {
       message.mes = previousText;
       if (swipeId !== null && message.swipes && swipeId >= 0 && swipeId < message.swipes.length) {
